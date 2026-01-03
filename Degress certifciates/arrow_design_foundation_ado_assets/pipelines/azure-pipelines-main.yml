@@ -1,0 +1,21 @@
+##arrow_design_foundation pipeline
+
+stages:
+
+ # STAGE - for buildCode a nodejs code
+ - template: ../../arrow_design_foundation_ado_assets/stages/azure-pipelines-build.yml@template-repo
+   parameters:
+     NODEJS_HOME: '/ado_nfs/packages/Node.js/node-v22.13.0-linux-x64/'
+   
+ # STAGE - for buildCode a Fortify scanning code
+ - ${{ if and(ne(variables['Build.SourceBranchName'], 'develop'), ne(variables['Build.SourceBranchName'], 'main')) }}:
+   - template: ../../arrow_design_foundation_ado_assets/stages/fortifyScanning.yml@template-repo
+
+ # STAGE - for buildCode a Fortify result code   
+ - ${{ if and(ne(variables['Build.SourceBranchName'], 'develop'), ne(variables['Build.SourceBranchName'], 'main')) }}:
+   - template: ../../arrow_design_foundation_ado_assets/stages/retrieveFortifyScanResults.yml@template-repo
+    
+ # STAGE - for buildCode And Deploy containers   
+ #- ${{ if eq(variables['Build.SourceBranchName'], 'develop') }}:
+ - ${{ if or(eq(variables['Build.SourceBranchName'], 'develop'), eq(variables['Build.SourceBranchName'], 'main')) }}:
+   - template: ../../arrow_design_foundation_ado_assets/stages/AzureCommonPipeline.yml@template-repo

@@ -1,0 +1,55 @@
+parameters:
+  - name: NODEJS_HOME
+    type: string
+    default: '/ado_nfs/packages/Node.js/node-v20.16.0-linux-x64'
+    
+    
+stages:
+  - stage: PublishToFeed
+    displayName: Publish npm Package to Azure Artifacts
+    dependsOn: BuildJob
+    jobs:
+    - job: PublishJob
+      displayName: Upload npm package
+      steps:
+      - script: |
+          echo "Cleaning Build.SourcesDirectory"
+          rm -rf "$(Build.SourcesDirectory)/*"
+        displayName: 'Clean Sources Directory'
+        
+      - checkout: ms-repo-name
+        clean: true
+        displayName: 'Download Build Repo'      
+#      - task: DownloadPipelineArtifact@2
+#        inputs:
+#          artifactName: 'arrow-design-foundation'
+#          targetPath: '$(Pipeline.Workspace)/'  # Download the artifact.
+      - script: |
+          
+          pwd
+          echo "--------package.json file--------"
+          cat package.json
+          echo "--------package.json file--------"
+
+          export NODEJS_HOME=${{ parameters.NODEJS_HOME }}
+          export PATH=$NODEJS_HOME/bin:$PATH
+          echo "Node and npm Version "
+          ls -lrta
+          npm run build:ci
+          npm version patch
+          node -v
+          npm -v
+          echo "//pkgs.dev.azure.com/arwdevops/digital/_packaging/npm-feed/npm/registry/:_authToken=$(System.AccessToken)" > .npmrc
+          ls -lrt
+          npm publish --registry=https://pkgs.dev.azure.com/arwdevops/digital/_packaging/npm-feed/npm/registry/
+        displayName: 'publish Artifact' 
+        
+      - script: |
+          echo "--------remove npmrc file--------"
+          cd $(Pipeline.Workspace)/$(ms-repo-name)/
+          ls -lrt
+          ls -lrta .npmrc
+          rm -rf .npmrc
+          ls -lrt
+
+        displayName: Publish npm Package

@@ -1,0 +1,23 @@
+parameters:
+  - name: WIZ_POLICY_1
+    type: string
+    default: 'Marrow_Policy'
+  - name: WIZ_POLICY_2
+    type: string
+    default: 'Malware-policy'
+
+steps:
+  - script: |
+      # Exit on any error
+      # set -e
+      echo "Build ArtifactStagingDirectory"
+      ls -lrt '$(Build.ArtifactStagingDirectory)/'
+      echo "---------"
+      export PATH=/ado_nfs/packages/security-wiz:$PATH
+      wizcli auth --id $(WIZ_CLIENT_ID) --secret $(WIZ_CLIENT_SECRET)
+      echo "---------"
+      pwd
+      ls -lrt
+      wizcli docker scan --image $(Build.ArtifactStagingDirectory)/$(ms-name)-$(setOutput.imageVersion).tar --file-hashes-scan --policy ${{ parameters.WIZ_POLICY_1 }} --policy ${{ parameters.WIZ_POLICY_2 }}
+    displayName: 'WIZ Scanning'
+    continueOnError: true

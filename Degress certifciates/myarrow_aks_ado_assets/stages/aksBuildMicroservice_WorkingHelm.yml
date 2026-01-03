@@ -1,0 +1,265 @@
+# Docker
+# Build a Docker image And Deployment
+## https://docs.microsoft.com/azure/devops/pipelines/languages/docker
+
+trigger: none
+pr: none
+
+pool:
+  name: $(poolName)
+
+parameters:
+- name: envirenment
+  displayName: Environment Name
+  type: string
+  default: 'DEV'
+  values:
+  - DEV
+  - QA
+  - UAT
+  - PROD
+
+- name: Branch
+  displayName: 'Select code Branch'
+  default: 'master'
+  type: string
+
+
+resources:
+  repositories:
+  - repository: ms-repo-name
+    type: bitbucket
+    name: 'arrowecommerce/$(msRepoName)'
+    ref: 'refs/heads/$(Branch)'
+    endpoint: bb-service-connection
+
+  - repository: helm-repo-name
+    type: bitbucket
+    name: 'arrowecommerce/$(helmRepoName)'
+    ref: 'refs/heads/$(helmBranch)'
+    endpoint: bb-service-connection
+
+  - repository: template-repo
+    type: bitbucket
+    name: 'arrowecommerce/ado_templates_and_scripts'
+    ref: 'master'
+    endpoint: bb-service-connection
+    
+
+
+variables:
+  - name: currEnv
+    value: ${{ parameters.envirenment }}
+  
+  - name: Branch
+    value: ${{ parameters.Branch }}   
+  - template: myarrow_aks_ado_assets/variables/variablesN.yml@template-repo
+  - name: lowerEnv
+    ${{ if eq(parameters.envirenment, 'DEV') }}:
+      value: 'DEV'
+    ${{ if eq(parameters.envirenment, 'QA') }}:
+      value: 'DEV'
+    ${{ if eq(parameters.envirenment, 'UAT') }}:
+      value: 'QA'
+    ${{ if eq(parameters.envirenment, 'PROD') }}:
+      value: 'UAT'
+
+stages:
+
+- stage: BuildImage
+  displayName: Build Image
+  jobs:
+  - job: BuildImage
+    steps:
+    - powershell: |
+        Write-Host "Cleaning BUILD_SOURCESDIRECTORY"
+         Remove-Item -Recurse -Force "$env:BUILD_SOURCESDIRECTORY\*"
+      displayName: 'Clean BUILD_SOURCESDIRECTORY'    
+    - task: KubectlInstaller@0
+      inputs:
+        kubectlVersion: 'latest'
+        
+    - task: HelmInstaller@1
+      inputs:
+        helmVersion: 'latest'  
+        
+    - checkout: ms-repo-name
+      clean: true
+      fetchDepth: 1
+      lfs: false
+      
+    - checkout: helm-repo-name
+      clean: true
+      fetchDepth: 1
+      lfs: false
+
+    - task: CmdLine@2
+      displayName: 'Display IMAGE_NAME and ImageTag Variables'
+      inputs:
+        script: |
+          cd $(msRepoName)
+          ls -lrt
+          ls -lrt '$(Build.SourcesDirectory)/$(helmRepoName)/charts/backend'
+        
+          lastCommitId=$(git rev-parse HEAD)
+          echo "Last Commit ID: $lastCommitId"
+          CommitId=$(echo $lastCommitId | cut -c 1-7)
+          echo "Short Commit ID: $CommitId"
+          echo "ImageName : $(ImageName)"
+          echo "Image Tag: DEV-SPRINT-$(Build.BuildNumber)"
+          echo "##vso[task.setvariable variable=CommitId]$CommitId"
+
+          Imagetag=DEV-SPRINT-$CommitId.$(Build.BuildNumber)
+
+          echo "##vso[task.setvariable variable=Imagetag]$Imagetag"
+          echo "New ImageName and ImageTag:  $(ImageName):$Imagetag"
+    - task: Docker@2
+      displayName: Build an Docker image
+      inputs:
+        command: 'build'
+        containerRegistry: 'Container-Registry'
+        repository: '$(ImageName)'
+        Dockerfile: '**/Dockerfile'
+        tags: '$(Imagetag)'
+        arguments: --build-arg STOREPASS=$(STOREPASS)
+    - task: Docker@2
+      displayName: Push Docker image to ACR
+      inputs:
+        command: 'push'
+        containerRegistry: 'Container-Registry'
+        repository: '$(ImageName)'
+        tags: 'DEV-SPRINT-$(CommitId).$(Build.BuildNumber)'
+      
+    - task: CmdLine@2
+      displayName: Delete Image from Agent
+      condition: succeededOrFailed()
+      inputs:
+        script: |
+          echo "After Push delete the Image from Agent"
+          docker images
+          docker rmi '$(ImageName):$(Imagetag)'
+          docker images
+    - task: CmdLine@2
+      displayName: 'Update ImageName in Bitbucket'
+
+    - script: |
+        echo "Imagetag : $(Imagetag)"
+        cd $(helmRepoName)
+        git config --global --unset-all user.name
+        git config --global --unset-all user.email
+
+        git remote -v
+        git config --global user.email "Arrow_Digital_CICD@arrow.com"
+        git config --global user.name "Arrow_Digital_CICD"
+
+        git remote set-url origin https://$(BB_USERNAME):$(BB_TOKEN)@bitbucket.org/arrowecommerce/$(helmRepoName)
+        echo "-------------"
+        git config --list
+        echo "-------------"
+        git config --global --list
+        echo "-------------"
+        git config --local --list
+        echo "-------------"
+        git fetch origin
+        git checkout $(echo ado-pipeline | sed 's|refs/heads/||')
+        git branch
+        echo "-----"
+
+        git checkout -b $(Imagetag)
+        git branch
+
+        sed -i "s/tag: \".*\"/tag: \"$(Imagetag)\"/" charts/backend/'$(currEnv)'/'$(msRepoName)'.yaml
+
+        # Commit and push the changes
+        git add charts/backend/'$(currEnv)'/'$(msRepoName)'.yaml
+        #git commit -m "ADOImage: $(Imagetag)"
+        git commit -m "[ADO] Updating '$(currEnv)' for '$(msRepoName)'"
+        git push origin $(Imagetag)
+        # Checkout master and merge the new branch
+        # Create and checkout the local master branch
+        git checkout ado-pipeline 
+        git pull --rebase origin ado-pipeline  || git pull origin ado-pipeline 
+        git merge --no-ff $(Imagetag)
+        git push origin ado-pipeline 
+  
+        # Delete the feature branch locally
+        git branch -d $(Imagetag)
+        # Delete the feature branch on the remote
+        git push origin --delete $(Imagetag)
+
+  
+      displayName: 'Update ImageName in Bitbucket'
+
+
+    - task: HelmDeploy@1
+      displayName: Deploy New Image '$(msRepoName)'
+      inputs:
+        connectionType: 'Azure Resource Manager'
+        azureSubscription: 'AKS-cluster'
+        azureResourceGroup: 'rg-uw1_test_arrow_aks'
+        kubernetesCluster: 'uw1akmaap001t'
+        namespace: 'test'
+        command: 'upgrade'
+        chartType: 'FilePath'
+        chartPath: '$(Build.SourcesDirectory)/$(helmRepoName)/charts/backend'
+        valueFile: '$(Build.SourcesDirectory)/$(helmRepoName)/charts/backend/$(currEnv)/$(msRepoName).yaml'
+        arguments: ' --install --atomic --history-max 3'
+        releaseName: '$(msRepoName)'
+        failOnStderr: true
+
+      env:
+        currEnv: $(currEnv)
+        msRepoName: $(msRepoName)
+
+
+- stage: TagImage
+  displayName: Tag Image
+  jobs:
+  - job: TagImage
+    steps:
+    - powershell: |
+        Write-Host "Cleaning BUILD_SOURCESDIRECTORY"
+         Remove-Item -Recurse -Force "$env:BUILD_SOURCESDIRECTORY\*"
+      displayName: 'Clean BUILD_SOURCESDIRECTORY'  
+      
+    - checkout: helm-repo-name
+      clean: true
+      fetchDepth: 1
+      lfs: false    
+    - script: |
+        ls -lrt
+        git branch
+        # Extract tags from dev and qa value files
+        lowerEnv_TAG=$(grep 'tag:' charts/backend/$(lowerEnv)/$(msRepoName).yaml | awk '{print $2}')
+        currEnv_TAG=$(grep 'tag:' charts/backend/$(currEnv)/$(msRepoName).yaml | awk '{print $2}')
+        lowerEnv_TAG=$(echo "$lowerEnv_TAG" | tr -d '\n' | sed 's/^[ \t]*//;s/[ \t]*$//') 
+        currEnv_TAG=$(echo "$currEnv_TAG" | tr -d '\n' | sed 's/^[ \t]*//;s/[ \t]*$//')
+        # Debugging: Print the tags
+        echo "lowerEnv_TAG : $lowerEnv_TAG"
+        echo "currEnv_TAG : $currEnv_TAG"
+        lowerEnv_TAG=$(echo "$lowerEnv_TAG" | sed 's/^"\(.*\)"$/\1/')
+        currEnv_TAG=$(echo "$currEnv_TAG" | sed 's/^"\(.*\)"$/\1/')
+
+        # Modify lowerEnv_TAG  "$(lowerEnv)" with "$(lowerEnv)"
+        MODIFIED_TAG=$(echo "$lowerEnv_TAG" | sed 's/^$(lowerEnv)-SPRINT/$(currEnv)-SPRINT/')
+
+        # Debugging: Print the modified lowerEnv_TAG for comparison
+        echo "Modified lowerEnv_TAG (for comparison): '$MODIFIED_TAG'"
+        echo "lowerEnv_TAG : $lowerEnv_TAG"
+        echo "currEnv_TAG : $currEnv_TAG"
+
+        # Compare the modified lowerEnv_TAG with currEnv_TAG
+        if [ "$MODIFIED_TAG" == "$currEnv_TAG" ]; then
+          echo "Tags are the same, no deployment needed."
+          echo "lowerEnv_TAG : $MODIFIED_TAG"
+          echo "currEnv_TAG : $currEnv_TAG"
+        else
+          echo "Tags are different, updating $currEnv_TAG environment with new tag: $MODIFIED_TAG"
+          
+          # Optional: Update qa_value.yaml with the new tag (if needed)
+          #sed -i "s|tag: .*$|tag: $MODIFIED_DEV_TAG|" charts/backend/qa/$(msRepoName).yaml
+          
+          # Trigger Helm deployment with the updated qa_value.yaml
+          #helm upgrade --install ms-service ./charts/backend -f charts/backend/qa/$(msRepoName).yaml --timeout 600s --wait
+        fi
+      displayName: 'Compare Tags and Deploy if Necessary'

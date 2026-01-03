@@ -1,0 +1,33 @@
+##arrow_dxp pipeline
+
+stages:
+
+ # STAGE - for buildCode a Java code
+ - ${{ if and(ne(variables['Build.SourceBranchName'], 'develop'), ne(variables['Build.SourceBranchName'], 'main')) }}:   
+   - template: ../../arrow_dxp_ado_assets/stages/BuildJob.yml@template-repo
+     parameters:
+       JAVA_HOME: '/ado_nfs/packages/jdks/jdk-11'
+       M2_HOME: '/ado_nfs/packages/apache-maven-3.9.6'
+       ARTIFACT_JAR_NAME: '*.*'   
+
+ # STAGE - for BBSyncJob scanning code
+ - ${{ if or(eq(variables['Build.SourceBranchName'], 'develop'), eq(variables['Build.SourceBranchName'], 'main')) }}:
+   - template: ../../arrow_dxp_ado_assets/stages/BBSyncJob.yml@template-repo
+
+# # STAGE - for buildCode And Deploy containers   
+# - ${{ if eq(variables['Build.SourceBranchName'], 'develop') }}:
+#   - template: ../../arrow_dxp_ado_assets/stages/aksDevDeploy.yml@template-repo
+
+ # STAGE - for buildCode And Deploy containers   
+# - ${{ if and( eq(variables['Build.SourceBranchName'], 'ado-pipeline'),  eq(variables['environment'], 'DEV') ) }}:
+ - ${{ if and( eq(variables['Build.SourceBranchName'], 'ado-pipeline'), or(eq(variables['environment'], 'DEV'), eq(variables['environment'], 'QA')) ) }}:
+   - template: ../../arrow_dxp_ado_assets/stages/BuildImageWizDeploy.yml@template-repo
+   
+ # STAGE - for buildCode a Fortify scanning code
+ - ${{ if and(ne(variables['Build.SourceBranchName'], 'develop'), ne(variables['Build.SourceBranchName'], 'main')) }}:
+   - template: ../../arrow_dxp_ado_assets/stages/fortifyScanning.yml@template-repo
+
+ # STAGE - for buildCode a Fortify result code   
+ - ${{ if and(ne(variables['Build.SourceBranchName'], 'develop'), ne(variables['Build.SourceBranchName'], 'main')) }}:
+   - template: ../../arrow_dxp_ado_assets/stages/retrieveFortifyScanResults.yml@template-repo
+    

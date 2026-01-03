@@ -1,0 +1,55 @@
+# File: performance-test-execution-template.yml
+# Parameters passed to this template from the main ADO YAML
+parameters:
+  - { name: test.numberOfSeconds, type: string, default: '' }
+  - { name: test.numberOfUsers, type: string, default: '' }
+  - { name: test.baseUrl, type: string, default: '' }
+  - { name: test.SimulationClass, type: string, default: '' }
+  - { name: test.fileName, type: string, default: '' }
+  - { name: hostsSet, type: string, default: '' }
+
+jobs: 
+- job: PerformanceTestExecution
+  workspace:
+    clean: all
+  timeoutInMinutes: 600
+  variables:
+  - template: ../variables/variables.yml@ado_templates_and_scripts
+
+  steps:
+  - checkout: self
+  - checkout: ado_templates_and_scripts
+
+  - task: PowerShell@2
+    inputs:
+      targetType: 'filePath'
+      filePath: 'ado_templates_and_scripts/arrow_loadtest_ado_assets/automationScripts/runScheduledTask.ps1'
+      arguments: '-hostsSet "$(hostsSet)"'
+    displayName: 'Set hosts file'
+
+  - task: PowerShell@2
+    inputs:
+      targetType: 'filePath'
+      filePath: 'ado_templates_and_scripts/arrow_loadtest_ado_assets/automationScripts/runGatling.ps1'
+      arguments: '-test_baseUrl "$(test.baseUrl)" -test_numberOfUsers "$(test.numberOfUsers)" -test_numberOfSeconds "$(test.numberOfSeconds)" -test_fileName "$(test.fileName)" -test_SimulationClass "$(test.SimulationClass)" -test_SimulationName "$(test.SimulationName)" -Build_BuildNumber "$(Build.BuildNumber)" -javaHome "$(javaHome)"'
+    continueOnError: true
+    displayName: 'Run Gatling'    
+
+  - task: PowerShell@2
+    inputs:
+      targetType: 'filePath'
+      filePath: 'ado_templates_and_scripts/arrow_loadtest_ado_assets/automationScripts/createReportArchive.ps1'
+    displayName: 'Create Report Archive'
+
+  - task: PublishBuildArtifacts@1
+    inputs:
+      PathtoPublish: '$(System.DefaultWorkingDirectory)\arrow-loadtest\results\results.zip'
+      ArtifactName: 'Results'
+      publishLocation: 'Container'
+    displayName: 'Publish HTML Report'
+
+  - task: PublishAllureReport@1
+    inputs:
+      tabName: 'Gatling Report'
+      reportDir: '$(System.DefaultWorkingDirectory)\arrow-loadtest\results'
+    displayName: 'Publish Allure Report'

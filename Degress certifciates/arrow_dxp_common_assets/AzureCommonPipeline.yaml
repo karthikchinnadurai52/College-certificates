@@ -1,0 +1,193 @@
+# Docker
+# Build a Docker image
+## https://docs.microsoft.com/azure/devops/pipelines/languages/docker
+
+trigger: none 
+#- main
+pr: none
+
+pool:
+  name: digital_exf_core_lin
+  #vmImage: 'ubuntu-latest'
+
+
+resources:
+  repositories:
+  - repository: ms-repo-name
+    type: bitbucket
+    name: 'arrowecommerce/$(msRepoName)'
+    ref: 'refs/heads/$(msBranch)'
+    endpoint: bb-service-connection
+
+parameters:
+- name: environment
+  displayName: Environment Name
+  type: string
+  default: 'DEV'
+  values:
+  - DEV
+  - QA
+
+
+- name: Service
+  displayName: Micro Service Name
+  type: string
+  default: 'test'
+  values:
+  - test
+  - ms-search-service
+  - ms-price
+  - ms-user
+  - arrow-design-foundation
+  - service-dscp-chatbot
+  - service-dscp-aiagents
+
+- name: Branch
+  displayName: Micro Service Branch Name
+  type: string
+  default: 'master'
+
+  
+variables:
+  - group: arrow-microservices-${{ parameters.environment }}
+  - name: ImageName
+    value: arrowdigitalgroup/${{ parameters.Service }}
+  - name: msRepoName
+    value: ${{ parameters.Service }}
+  - name: msBranch
+    value: ${{ parameters.Branch }}
+
+    
+stages:
+- stage: BuildAndDeploy_${{ parameters.environment }}
+  displayName: '${{ parameters.environment }} ${{ parameters.Service }}'
+  jobs:
+  - job: BuildAndDeploy_${{ parameters.environment }}
+
+    steps:
+    - powershell: |
+        Write-Host "Cleaning BUILD_SOURCESDIRECTORY"
+        Remove-Item -Recurse -Force "$env:BUILD_SOURCESDIRECTORY\*"
+      displayName: 'Clean BUILD_SOURCESDIRECTORY'
+    - script: |        
+        echo "Cleaning artifact staging directory..."
+        rm -rf $(Build.ArtifactStagingDirectory)/*
+        pwd
+        ls -lrt
+      displayName: 'Clean Artifact Staging Directory' 
+
+    - checkout: ms-repo-name
+      clean: true
+      
+    - task: CmdLine@2
+      displayName: 'Display IMAGE_NAME and ImageTag Variables'
+      inputs:
+        script: |
+          cd $(msRepoName)
+        
+          lastCommitId=$(git rev-parse HEAD)
+          echo "Last Commit ID: $lastCommitId"
+          CommitId=$(echo $lastCommitId | cut -c 1-7)
+          echo "Short Commit ID: $CommitId"
+          echo "ImageName : $(ImageName)"
+          echo "Image Tag: ${{ parameters.environment }}-$(Build.BuildNumber)"
+          echo "##vso[task.setvariable variable=CommitId]$CommitId"
+    
+          Imagetag=${{ parameters.environment }}-$CommitId.$(Build.BuildNumber)
+    
+          echo "##vso[task.setvariable variable=Imagetag]$Imagetag"
+          echo "New ImageName and ImageTag:  $(ImageName):$Imagetag"
+            
+    # - task: Docker@2
+    #   displayName: Build an Docker image
+    #   inputs:
+    #     command: 'build'
+    #     #containerRegistry: 'dockerhub-creds'
+    #     containerRegistry: 'Container-Registry'
+    #     repository: '$(ImageName)'
+    #     Dockerfile: '**/Dockerfile'
+    #     tags: '$(Imagetag)'
+    #     arguments: --build-arg STOREPASS=$(STOREPASS)
+
+    - script: |
+
+        pwd
+        ls -lrt $(Build.SourcesDirectory)/
+
+        FULL_IMAGE_TAG="${ACR_LOGIN_SERVER}/$(ImageName):$(Imagetag)"
+        echo "Building Docker image: $FULL_IMAGE_TAG"
+
+        sudo docker build --build-arg STOREPASS=$(STOREPASS)  -t "$FULL_IMAGE_TAG" -f $(Build.SourcesDirectory)/Dockerfile
+
+        sudo docker images
+
+      displayName: 'Build Docker image using sudo'
+
+    - script: |
+
+        sudo docker save -o $(Build.ArtifactStagingDirectory)/$(msRepoName).tar "${ACR_LOGIN_SERVER}/$(ImageName):$(Imagetag)"
+
+      displayName: 'Save Docker Image to TAR'
+
+    - script: |
+        # Exit on any error
+        # set -e
+        echo "Build ArtifactStagingDirectory"
+        ls -lrt '$(Build.ArtifactStagingDirectory)/'
+        echo "---------"
+   
+        export PATH=/ado_nfs/packages/security-wiz:$PATH
+        wizcli auth --id $(WIZ_CLIENT_ID) --secret $(WIZ_CLIENT_SECRET)
+        echo "---------"
+        pwd
+        ls -lrt
+        wizcli docker scan --image $(Build.ArtifactStagingDirectory)/$(msRepoName).tar --policy $(WIZ_POLICY)
+      displayName: 'WIZ Scanning' 
+
+    - script: |
+        echo "Logging into Azure Container Registry..."
+        echo $(ACR_PASSWORD) | sudo docker login $(ACR_LOGIN_SERVER) -u $(ACR_USERNAME) --password-stdin
+    
+        echo "Tagging image..."
+        #sudo docker tag $(ImageName):$(Imagetag) $(ACR_LOGIN_SERVER)/$(ImageName):$(Imagetag)
+    
+        echo "Pushing image to ACR..."
+        sudo  docker push $(ACR_LOGIN_SERVER)/$(ImageName):$(Imagetag)
+      displayName: 'Push Docker image to ACR using sudo'
+        
+    - task: Kubernetes@1
+      displayName: 'Deployment for $(msRepoName)'
+      inputs:
+        connectionType: 'Azure Resource Manager'
+        azureSubscriptionEndpoint: '$(azureSubscription)'
+        azureResourceGroup: '$(azureResourceGroup)'
+        kubernetesCluster: '$(kubernetesCluster)'
+        #namespace: '$(namespace)'
+        namespace: 'myarrow-dev'        
+        command: 'set'
+        arguments: 'image deployment/$(msRepoName) $(msRepoName)=uw1acmaap001.azurecr.io/$(ImageName):$(Imagetag)'
+        secretType: 'dockerRegistry'
+        containerRegistryType: 'Azure Container Registry'  
+    - task: Kubernetes@1
+      displayName: Verify rollout status
+      inputs:
+        connectionType: 'Azure Resource Manager'
+        azureSubscriptionEndpoint: '$(azureSubscription)'
+        azureResourceGroup: '$(azureResourceGroup)'
+        kubernetesCluster: '$(kubernetesCluster)'
+        namespace: 'myarrow-dev'
+        command: 'rollout'
+        arguments: 'status deployment/$(msRepoName)'
+  
+
+    - script: |
+        echo "After Push delete the Image from Agent"
+        sudo docker images
+        sudo docker rmi '$(ImageName):$(Imagetag)'
+        sudo docker images
+        rm -rf $(Build.ArtifactStagingDirectory)/$(msRepoName).tar
+        ls -lrt $(Build.ArtifactStagingDirectory)/
+      displayName: Delete Image from Agent
+      condition: succeededOrFailed()
+      env:
+        msRepoName: $(msRepoName)

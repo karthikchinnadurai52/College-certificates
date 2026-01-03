@@ -1,0 +1,124 @@
+parameters:
+  - name: NODEJS_HOME
+    type: string
+    default: '/ado_nfs/packages/Node.js/node-v20.16.0-linux-x64'
+    
+stages:
+  - stage: BuildJob
+    jobs:
+    - job: BuildJob
+      workspace:
+        clean: all
+      steps:
+        - powershell: |
+            Write-Host "Cleaning BUILD_SOURCESDIRECTORY"
+            Remove-Item -Recurse -Force "$env:BUILD_SOURCESDIRECTORY\*"
+          displayName: 'Clean BUILD_SOURCESDIRECTORY'
+        - script: |
+            
+            echo "Cleaning artifact staging directory..."
+            rm -rf $(Build.ArtifactStagingDirectory)/*
+            pwd
+            ls -lrt
+          displayName: 'Clean Artifact Staging Directory'          
+      
+        - checkout: self
+          clean: true
+         
+        - script: |
+            export NODEJS_HOME=${{ parameters.NODEJS_HOME }}
+            export PATH=$NODEJS_HOME/bin:$PATH
+            echo "node and npm version"
+            node -v
+            npm -v
+          displayName: 'Verify Node.js and npm versions'  
+
+        - script: |
+            export NODEJS_HOME=${{ parameters.NODEJS_HOME }}
+            export PATH=$NODEJS_HOME/bin:$PATH
+            #rm -rf package-lock.json
+            npm install
+      
+          displayName: 'npm RUN Install'
+        - script: |
+      
+            export NODEJS_HOME=${{ parameters.NODEJS_HOME }}
+            export PATH=$NODEJS_HOME/bin:$PATH
+            npm run lint:ci
+            ls -lrt
+          displayName: 'npm RUN LINT'
+
+        - script: |
+      
+            export NODEJS_HOME=${{ parameters.NODEJS_HOME }}
+            export PATH=$NODEJS_HOME/bin:$PATH
+            npm run test:ci
+          displayName: 'npm RUN TEST'
+
+        - script: |
+      
+            export NODEJS_HOME=${{ parameters.NODEJS_HOME }}
+            export PATH=$NODEJS_HOME/bin:$PATH
+            npm run build:ci
+          displayName: 'npm Build the project'
+
+#        - script: |
+#      
+#            export NODEJS_HOME=${{ parameters.NODEJS_HOME }}
+#            export PATH=$NODEJS_HOME/bin:$PATH
+#            npm version patch
+#          displayName: 'npm version patch'
+          
+        # Copy additional files/folders
+        - task: CopyFiles@2
+          inputs:
+            SourceFolder: $(System.DefaultWorkingDirectory)
+            Contents: |
+              build/**
+              index.js
+              index.node.js
+              package.json
+              package-lock.json
+              README.md
+            TargetFolder: $(Build.ArtifactStagingDirectory)
+          displayName: 'copy source file and Build Artifact'  
+  
+        - script: |
+            echo "Listing artifact ArtifactStagingDirectory..."
+            ls -lrt $(Build.ArtifactStagingDirectory)
+          displayName: 'Verify Artifact Directory Contents'
+
+#        - task: PublishPipelineArtifact@1
+#          inputs:
+#            targetPath: '$(Build.ArtifactStagingDirectory)' # Path to the build folder
+#            artifact: '$(ms-repo-name)'
+#            publishLocation: 'pipeline'
+#          displayName: 'PublishPipeline Artifact'  
+
+        - script: |         
+            pwd
+            export NODEJS_HOME=${{ parameters.NODEJS_HOME }}
+            export PATH=$NODEJS_HOME/bin:$PATH
+            echo "Node and npm Version "
+    
+            node -v
+            npm -v
+            echo "//pkgs.dev.azure.com/arwdevops/digital/_packaging/npm-feed/npm/registry/:_authToken=$(System.AccessToken)" > .npmrc
+
+            npm publish --registry=https://pkgs.dev.azure.com/arwdevops/digital/_packaging/npm-feed/npm/registry/
+          displayName: 'NPM Publish Artifact ' 
+          condition: and(succeeded(), or(eq(variables['Build.SourceBranchName'], 'develop'), eq(variables['Build.SourceBranchName'], 'main')))
+
+        - script: |
+            echo "--------remove npmrc file--------"
+            cd $(Pipeline.Workspace)/$(ms-repo-name)/
+            ls -lrt
+            ls -lrta .npmrc
+            rm -rf .npmrc
+            ls -lrt
+    
+          displayName: 'Remove npmrc file'
+          condition: succeededOrFailed()
+
+          env:
+            ms-repo-name: $(ms-repo-name)

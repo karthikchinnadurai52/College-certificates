@@ -1,0 +1,94 @@
+parameters:
+  - name: JAVA_HOME
+    type: string
+    default: '/ado_nfs/packages/jdks/jdk-21'
+  - name: M2_HOME
+    type: string
+    default: '/ado_nfs/packages/apache-maven-3.9.6'
+  - name: ARTIFACT_JAR_NAME
+    type: string
+    default: '$(ms-repo-name)*.jar'
+  - name: BUILD_DIRECTORY
+    type: string
+    default: '$(Build.SourcesDirectory)'
+  - name: ARTIFACT_JAR_PATH
+    type: string
+    default: ''
+    
+stages:
+  - stage: BuildMicroservice
+    jobs:
+    - job: BuildMicroservice
+      steps:
+      - checkout: ms-repo-name
+        clean: true
+        fetchDepth: 1
+        lfs: false
+        persistCredentials: true
+        displayName: 'Checkout Code'
+      - script: |
+          # Set Java home and add it to PATH
+          export JAVA_HOME=${{ parameters.JAVA_HOME }}
+          export PATH=$JAVA_HOME/bin:$PATH
+          # Set Maven home and add it to PATH
+          export M2_HOME=${{ parameters.M2_HOME}}
+          export PATH=$M2_HOME/bin:$PATH
+          # Verify installation
+          echo "----------------Java Version--------------"
+          java -version
+          echo "---------------Maven Version---------------"
+          mvn -version
+          echo "---------------Generate Maven Dependency Tree--------------"
+          mvn dependency:tree -DoutputFile=maven.debricked.lock -DoutputType=tgf -f ${{ parameters.BUILD_DIRECTORY }}
+          
+        displayName: 'Build with Debricked Generate Maven Dependency'
+        
+      - script: |
+          # Set Java home and add it to PATH
+          export JAVA_HOME=${{ parameters.JAVA_HOME }}
+          export PATH=$JAVA_HOME/bin:$PATH
+          # Set Maven home and add it to PATH
+          export M2_HOME=${{ parameters.M2_HOME}}
+          export PATH=$M2_HOME/bin:$PATH
+          
+          echo "---------------Maven install running--------------"
+          mvn clean install -Dmaven.test.skip=true -f ${{ parameters.BUILD_DIRECTORY }}
+          
+        displayName: 'Build with Generate Maven Dependency'
+        
+      - script: |
+          echo "Contents of target directory after Maven build:"
+          ls -lrt '${{ parameters.BUILD_DIRECTORY }}/target/'
+        displayName: 'Debug: List Target Directory'
+      
+      - task: CopyFiles@2
+        inputs:
+          SourceFolder: '${{ parameters.BUILD_DIRECTORY }}/target'
+          Contents: '${{ parameters.ARTIFACT_JAR_NAME }}'
+          TargetFolder: '$(Build.ArtifactStagingDirectory)'
+        displayName: 'Copy JAR File'
+
+      - task: CopyFiles@2
+        inputs:
+          SourceFolder: '${{ parameters.ARTIFACT_JAR_PATH }}'
+          Contents: '${{ parameters.ARTIFACT_JAR_NAME }}'
+          TargetFolder: '$(Build.ArtifactStagingDirectory)'
+        displayName: 'Copy JAR File From Specified Path'
+        condition: and(succeeded(), ${{ ne(parameters.ARTIFACT_JAR_PATH, '') }})  ##this task is used by verical-devops pipeline
+  
+      - task: CopyFiles@2
+        displayName: 'Copy Maven Debricked Lock File to Staging Directory'
+        inputs:
+          SourceFolder: '${{ parameters.BUILD_DIRECTORY }}'
+          Contents: 'maven.debricked.lock'
+          TargetFolder: '$(Build.ArtifactStagingDirectory)'
+          
+      - script: |
+          echo "Contents of Build.ArtifactStagingDirectory after copy:"
+          ls -lrt '$(Build.ArtifactStagingDirectory)'
+        displayName: 'Debug: List Build Artifact Directory'
+      
+      - publish: $(Build.ArtifactStagingDirectory)
+        artifact: $(ms-repo-name)
+        env:
+          ms-repo-name: $(ms-repo-name)

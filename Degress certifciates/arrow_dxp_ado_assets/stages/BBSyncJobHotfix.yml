@@ -1,0 +1,90 @@
+
+stages:
+  - stage: BBSyncAdobeRepo
+    jobs:
+    - job: BBSyncAdobeRepo
+      workspace:
+        clean: all
+      steps:
+      - powershell: |
+          Write-Host "Cleaning BUILD_SOURCESDIRECTORY"
+          Remove-Item -Recurse -Force "$env:BUILD_SOURCESDIRECTORY\*"
+        displayName: 'Clean BUILD_SOURCESDIRECTORY'
+      - script: |
+          
+          echo "Cleaning artifact staging directory..."
+          rm -rf $(Build.ArtifactStagingDirectory)/*
+          pwd
+          ls -lrt
+        displayName: 'Clean Artifact Staging Directory'          
+            
+      - checkout: self
+        clean: true
+        fetchDepth: 1
+        lfs: false
+        persistCredentials: true
+        displayName: 'Checkout BB Repo Code'
+
+      - script: |
+          set -e
+          echo "BB Repo branch"
+          echo "--BB Current Branch---"
+          git branch      
+          pwd
+          ls -lrt
+          echo "--BB All Branch---"
+          git branch -a 
+          ls -lrt
+          echo "Fetching the latest commit message"
+          latest_commit_message=$(git log -1 --pretty=%B)
+          echo "Latest commit message: $latest_commit_message"
+          echo "-- Adobe clone Branch---"
+          git clone https://$(REPO_USERNAME):$(REPO_PAT)@git.cloudmanager.adobe.com/arrow/arrow-dxp/
+          cd arrow-dxp/
+          echo "Adobe Current Branch"
+          git branch
+          echo "Adobe All Branch"
+          git branch -a
+          echo "-----"
+          RAW_BRANCH="$(Build.SourceBranch)"
+          TARGET_BRANCH="${RAW_BRANCH#refs/heads/}"
+          echo "Target Branch: $TARGET_BRANCH"
+          # Fetch all branches
+          git fetch origin
+          
+          # Check if the branch exists on the remote
+          if git ls-remote --heads origin "$TARGET_BRANCH" | grep -q "$TARGET_BRANCH"; then
+            echo "Branch $TARGET_BRANCH exists in remote. Checking out."
+            git checkout "$TARGET_BRANCH"
+            #git pull origin "$TARGET_BRANCH"
+          else
+            echo "Branch $TARGET_BRANCH does not exist. Creating new branch."
+            git checkout -b "$TARGET_BRANCH"
+            #git push origin "$TARGET_BRANCH"
+          fi
+          
+          echo "-----Adobe Current Branch Data"
+          ls -lrt
+        
+          echo "-----"
+          git pull --rebase origin "$TARGET_BRANCH" || git pull origin "$TARGET_BRANCH"
+     
+          rm -rf *
+          
+          rsync -av --exclude='.git' --exclude='.gitignore' --exclude='.gitmodules' --exclude='ado/' ../* .
+          rm -rf arrow-dxp
+          echo "-----"
+          pwd
+
+          git status
+          git add .
+          # Check if there are any changes before committing
+          echo "--Check if there are any changes before committing---"
+          git status
+          git commit -m "$latest_commit_message"
+          git push origin "$(Build.SourceBranch)"
+
+          echo "-----"
+          ls -lrt
+     
+        displayName: 'BBRepo SyncWith AdobeRepo'

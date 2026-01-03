@@ -1,0 +1,43 @@
+# File: digital-api-test-execution-template.yml
+# Parameters passed to this template from the main ADO YAML
+parameters:
+  - { name: collection, type: string, default: '' }
+  - { name: environment, type: string, default: '' }
+  - { name: hostsSet, type: string, default: '' }
+
+jobs: 
+- job: PostmanTestExecution
+  workspace:
+    clean: all
+  timeoutInMinutes: 600
+  variables:
+  - template: ../variables/variables.yml@ado_templates_and_scripts
+
+  steps:
+  - checkout: self
+  - checkout: ado_templates_and_scripts
+
+  - script: echo "##vso[task.setvariable variable=PATH]$(PATH);$(newmanHome);$(npmHome)"
+    displayName: 'Add npm and newman directories to PATH'
+
+  - task: PowerShell@2
+    inputs:
+      targetType: 'filePath'
+      filePath: 'ado_templates_and_scripts/arrowdigitalapitests_ado_assets/automationScripts/runScheduledTask.ps1'
+      arguments: '-hostsSet "$(hostsSet)"'
+    displayName: 'Set hosts file'
+
+  - task: NewmanPostman@4
+    inputs:
+      collectionSourceType: 'file'
+      collectionFileSource: 'arrowdigitalapitests\Postman Collections\'
+      Contents: '$(collection)'
+      environment: 'arrowdigitalapitests\Postman Collections\Environments\$(environment)'
+      reporters: 'cli,html'
+      reporterHtmlExport: '$(System.DefaultWorkingDirectory)\arrowdigitalapitests\newman\report.html'
+    continueOnError: true
+
+  - task: PublishHtmlReport@3
+    inputs:
+      tabName: 'Postman Test Run Results'
+      reportDir: '$(System.DefaultWorkingDirectory)\arrowdigitalapitests\newman\report.html'

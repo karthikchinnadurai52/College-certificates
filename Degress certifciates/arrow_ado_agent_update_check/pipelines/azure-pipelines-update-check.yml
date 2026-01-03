@@ -1,0 +1,24 @@
+pool:
+  name: $(currentPool)
+
+stages:
+- stage: build
+  jobs:
+    - job: RunTestScript
+    
+      variables:
+        - template: ../variables/variables.yml
+      steps:
+        - checkout: self
+          clean: true
+
+        - task: Bash@3
+          displayName: "Run Bash Command to Test Agent after Update"
+          inputs:
+            targetType: 'inline'
+            script: |
+              echo "Hello World"
+              echo "Agent Name: $(Agent.Name)"
+              echo "Agent Version: $(Agent.Version)"
+              echo "OS: $(Agent.OS)"
+              echo "Job Status: $(Agent.JobStatus)"

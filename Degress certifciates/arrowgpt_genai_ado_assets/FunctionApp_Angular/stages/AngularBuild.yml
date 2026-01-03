@@ -1,0 +1,79 @@
+parameters:
+  - name: buildConfiguration
+    type: string
+
+stages:
+  - stage: BuildJob
+    displayName: 'Build Angular Application'
+    jobs:
+    - job: BuildJob
+      workspace:
+        clean: all      
+      displayName: 'Build Angular App'
+      steps:
+      - checkout: self  # Checks out the `MY-Angular` repository
+        clean: true
+      - task: NodeTool@0
+        inputs:
+          versionSpec: $(nodeVersion)
+        displayName: 'Install Node.js'
+
+      - template: ../../../steps/securityShaiHulud.yml@template-repo
+      
+      - script: |
+          cd '$(SourcesDir)'
+          npm install -g @angular/cli@15.2.9
+        displayName: 'Angular CLI Install'
+  
+      - script: |
+          cd '$(SourcesDir)'       
+          npm ci --legacy-peer-deps
+        displayName: 'Angular Dependency'
+  
+      - script: |
+          cd '$(SourcesDir)'
+          echo "Angular Current Version"          
+          ng version
+          echo "Angular buildConfiguration : '${{ parameters.buildConfiguration }}'"
+          ng build --configuration='${{ parameters.buildConfiguration }}'
+        workingDirectory: $(Build.SourcesDirectory)
+        displayName: 'Build Angular app'
+  
+      - script: |
+          pwd
+          echo "----SourcesDir------"
+          ls -lrt '$(SourcesDir)'
+          echo "----publishDir------"
+          ls -lrt '$(publishDir)'
+        displayName: 'Validate Build config'
+  
+      - task: ArchiveFiles@2
+        displayName: 'Create zip archive of target directory'
+        inputs:
+          rootFolderOrFile: '$(publishDir)'
+          includeRootFolder: false
+          archiveType: 'zip'
+          archiveFile: '$(publishzip)'
+          replaceExistingArchive: true
+      - task: PublishBuildArtifacts@1
+        inputs:
+          PathtoPublish: '$(publishzip)'  # Adjust to the path of your Angular build output
+          ArtifactName: '$(artifactName)'
+        displayName: 'Publish Build Artifacts'
+  
+      - script: |
+            # Exit on any error
+            # set -e
+            echo "Build ArtifactStagingDirectory"
+            ls -lrt '$(Build.ArtifactStagingDirectory)/dist/'
+            echo "---------"
+            export PATH=/ado/packages/security-wiz:$PATH
+            wizcli auth --id $(WIZ_CLIENT_ID) --secret $(WIZ_CLIENT_SECRET)
+            echo "---------"
+            pwd
+            ls -lrt
+            wizcli dir scan --path '$(Build.ArtifactStagingDirectory)/dist/' --file-hashes-scan --policy $(WIZ_POLICY) --policy $(WIZ_POLICY1)
+        displayName: 'WIZ Scanning'
+        continueOnError: true
+
+      - template: ../../../steps/securityShaiHulud.yml@template-repo

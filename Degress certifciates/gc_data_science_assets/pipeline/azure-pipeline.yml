@@ -1,0 +1,37 @@
+trigger:
+- none
+
+pr: none
+
+pool:
+  name: '$(poolName)'
+
+parameters:
+  - name: Branch
+    displayName: 'Select code branch'
+    default: 'dev'
+    type: string
+  - name: Env
+    displayName: 'Select the Environment'
+    type: string
+    default: Dev
+    values:
+      - Dev
+      - Prod
+
+variables:
+- template: ../variables/variables.yml@self
+  parameters: 
+    Env: ${{ parameters.Env }}
+
+resources:
+  repositories:
+  - repository: ms-repo-name
+    type: bitbucket
+    name: '$(msRepoName)'
+    ref: 'refs/heads/${{ parameters.Branch }}'
+    endpoint: bb-connection
+
+stages:
+- template: ../stages/PythonBuildAndDeploy1.yml@self
+

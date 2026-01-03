@@ -1,0 +1,165 @@
+# ASP.NET Core (.NET Framework)
+# Build and test ASP.NET Core projects targeting the full .NET Framework.
+# Add steps that publish symbols, save build artifacts, and more:
+# https://docs.microsoft.com/azure/devops/pipelines/languages/dotnet-core
+
+
+jobs: 
+  - job: CheckFortify
+    pool: server
+
+    strategy:
+      parallel: 1
+
+    variables:
+      - template: ../variables/variables.yml@ado_templates_and_scripts
+
+    steps:        
+    - task: ManualValidation@1
+
+      inputs:
+        notifyUsers: '$(fortifySkipNotificationList)'
+        instructions: 'Please confirm Fortify should be skipped'
+        approvers: '$(fortifySkipApproversList)'
+        allowApproversToApproveTheirOwnRuns: true
+      condition: eq(variables['skipFortifyScans'], 'true')
+
+  - job: BuildJob
+    pool:
+      name: $(currentPool)
+      demands:
+        - bomapiAgent
+    dependsOn: CheckFortify
+    strategy:
+      parallel: 1
+
+    variables:
+      - template: ../variables/variables.yml@ado_templates_and_scripts
+
+    steps:
+      - powershell: |
+          Write-Host "Cleaning BUILD_SOURCESDIRECTORY"
+          Remove-Item -Recurse -Force "$env:BUILD_SOURCESDIRECTORY\*"
+        displayName: 'Clean BUILD_SOURCESDIRECTORY'
+
+      - checkout: self
+        clean: true
+      - checkout: ado_templates_and_scripts
+        clean: true
+
+      - powershell: |
+          Write-Host "##vso[build.addbuildtag]App= $(appName) Build"
+        displayName: Set Tags
+
+
+      # Set Version Number
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+            $year = "$(BuildYear)".Trim()
+            $month = "$(BuildMonth)".Trim()
+            $day = "$(BuildDay)".Trim()
+            $buildNumber = "$(BuildNumber)".Trim()
+            Write-Output "##vso[build.updatebuildnumber]$year.$month.$day.$buildNumber"
+            Write-Output "##vso[task.setvariable variable=customBuildVersion]$year.$month.$day.$buildNumber"
+        displayName: 'Set Version Number'
+
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            cd $(appName)/BomApi
+            dotnet restore 'BomApi.sln' 
+        displayName: dotnet Restore 
+
+      # Create Static Asset to Upload to Fortify
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            # Setup dependent paths
+            $env:SCANCENTRAL_HOME = "$(scanCentralPath)"
+            $env:PATH = "$env:SCANCENTRAL_HOME;$env:PATH"
+            $env:JAVA_HOME = "$(javaHome)"
+            $env:PATH = "$env:JAVA_HOME;$env:PATH"
+
+            #Use scancentral.bat
+            $compressedFilePath = "$sourceDirectory\$(appName)\$env:BUILD_BUILDID.zip"
+            Write-Output "##vso[task.setvariable variable=sourceZip]$compressedFilePath"
+            Write-Host "Current working directory before cd: $(Get-Location)"
+            cd "$(appName)"
+            Write-Host "Current working directory after cd: $(Get-Location)"
+
+            ## Change directory to working build directory and run ScanCentral batch file to compress source for upload ##
+            scancentral.bat package -bt none -o $compressedFilePath -exclude "ADO"
+            Write-Output "##vso[task.setvariable variable=sourceZip]$compressedFilePath"
+        displayName: Create Fortify Static Asset
+
+      # Retrieve secrets from Azure Key Vault
+      - task: AzureKeyVault@2
+        inputs:
+          azureSubscription: 'mi_uw1miindo002p'
+          KeyVaultName: 'uw1kvindo001p'
+          SecretsFilter: '*'
+          RunAsPreJob: false
+        displayName: "DEVOPS Azure Key Vault Retrieval"
+
+      # Perform Fortify Scans
+      - task: PowerShell@2
+        displayName: 'Fortify Scans'
+        inputs:
+          filePath: 'ado_templates_and_scripts/shared_utility_scripts/buildFortifyScans.ps1'
+          arguments: '-fortifyClientID "$(FORTIFYCLIENTID)" -fortifyClientSecret "$(FORTIFYCLIENTSECRET)"'
+        env:
+          FORTIFYCLIENTID: $(fortifyClientID)
+          FORTIFYCLIENTSECRET: $(fortifyClientSecret)
+          RELEASEID: $(releaseID)
+          FORTIFYJARLOCATION: $(fortifyJarLocation)
+          SOURCEZIP: $(sourceZip)
+          TENANTCODE: $(tenantCode)
+          TECHNOLOGYSTACKID: $(technologyStackId)
+          ENTITLEMENTPREFERENCETYPE: $(entitlementPreferenceType)
+          AUDITPREFERENCEID: $(auditPreferenceId)
+          LANGUAGELEVELID: $(parameters.languageLevelId)
+          ASSESSMENTTYPEID: $(AssessmentTypeID)
+          DEBRICKEDBASELINECRITICAL: $(fortify-arrow-com-frontend-apps-debricked-baseline-critical)
+          DEBRICKEDBASELINEHIGH: $(fortify-arrow-com-frontend-apps-debricked-baseline-high)
+          DEBRICKEDBASELINELOW: $(fortify-arrow-com-frontend-apps-debricked-baseline-low)
+          DEBRICKEDBASELINEMEDIUM: $(fortify-arrow-com-frontend-apps-debricked-baseline-medium)
+          STATICBASELINECRITICAL: $(fortify-arrow-com-frontend-apps-static-baseline-critical)
+          STATICBASELINEHIGH: $(fortify-arrow-com-frontend-apps-static-baseline-high)
+          STATICBASELINELOW: $(fortify-arrow-com-frontend-apps-static-baseline-low)
+          STATICBASELINEMEDIUM: $(fortify-arrow-com-frontend-apps-static-baseline-medium)
+        condition: and(succeeded(), eq(variables['skipFortifyScans'], 'false'))
+
+      # Label Skipping of Fortify Scans
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            Write-Host "##vso[build.addbuildtag]Fortify Skipped"
+        condition: and(succeeded(), eq(variables['skipFortifyScans'], 'true'))
+        displayName: 'Add Fortify Skip Label'
+
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            cd $(appName)/BomApi
+            dotnet build 'BomApi.sln' 
+        displayName: dotnet Build 
+
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+            dotnet test bom-api/BomApi/Core.ExcelModel.Tests/Core.ExcelModel.Tests.csproj
+            dotnet test bom-api/BomApi/Core.Domain.Test/Core.Domain.Test.csproj
+            dotnet test bom-api/BomApi/Core.Data.Test/Core.Data.Test.csproj
+        displayName: dotnet Run Tests
+      

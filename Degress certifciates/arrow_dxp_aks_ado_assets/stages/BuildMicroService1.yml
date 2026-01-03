@@ -1,0 +1,99 @@
+parameters:
+  - name: JAVA_HOME
+    type: string
+    default: '/ado_nfs/packages/jdks/jdk-21'    
+  - name: GRADLE_HOME
+    type: string
+    default: '/ado_nfs/packages/gradle-8.11.1'
+  - name: ARTIFACT_JAR_NAME
+    type: string
+    default: '$(ms-repo-name)*.jar'
+  - name: BUILD_DIRECTORY
+    type: string
+    default: '$(Build.SourcesDirectory)'
+  - name: ARTIFACT_JAR_PATH
+    type: string
+    default: ''
+    
+stages:
+  - stage: BuildMicroService
+    jobs:
+    - job: BuildMicroService
+      steps:
+      - powershell: |
+          Write-Host "Cleaning BUILD_SOURCESDIRECTORY"
+          Remove-Item -Recurse -Force "$env:BUILD_SOURCESDIRECTORY\*"
+        displayName: 'Clean BUILD_SOURCESDIRECTORY'
+      - script: |
+          
+          echo "Cleaning artifact staging directory..."
+          rm -rf $(Build.ArtifactStagingDirectory)/*
+          pwd
+          ls -lrt
+        displayName: 'Clean Artifact Staging Directory'    
+        
+      - checkout: self
+        clean: true
+        fetchDepth: 1
+        lfs: false
+        persistCredentials: true
+        displayName: 'Checkout Repo Code'
+          
+      - script: |
+          # Set Java home and add it to PATH
+          export JAVA_HOME=${{ parameters.JAVA_HOME }}
+          export PATH=$JAVA_HOME/bin:$PATH
+          # Set Maven home and add it to PATH
+          export GRADLE_HOME=${{ parameters.GRADLE_HOME}}
+          export PATH=$GRADLE_HOME/bin:$PATH
+          # Verify installation
+          echo "----------------Java Version--------------"
+          java -version
+          echo "---------------gradle Version---------------"
+          gradle -v
+          echo "---------------Generate gradle Dependency Tree--------------"
+          #mvn dependency:tree -DoutputFile=maven.debricked.lock -DoutputType=tgf -f ${{ parameters.BUILD_DIRECTORY }}
+          gradle dependencies > gradle.debricked.lock 
+          ls -lrt
+        displayName: 'Build with Debricked Generate gradle Dependency' 
+        
+      - script: |
+          # Set Java home and add it to PATH
+          export JAVA_HOME=${{ parameters.JAVA_HOME }}
+          export PATH=$JAVA_HOME/bin:$PATH
+          # Set Maven home and add it to PATH
+          export GRADLE_HOME=${{ parameters.GRADLE_HOME}}
+          export PATH=$GRADLE_HOME/bin:$PATH
+          # Verify installation
+          echo "----------------Java Version--------------"
+          java -version
+          echo "---------------gradle Version---------------"
+          gradle -v
+          
+          echo "---------------gradle install running--------------"
+          #mvn clean install -f ${{ parameters.BUILD_DIRECTORY }}
+          ./gradlew build
+          
+        displayName: 'Build with Generate gradle Dependency'
+               
+      
+      - script: |
+          echo "---------------Copying JAR files from all app target folders---------------"
+          cd $(Build.SourcesDirectory)/
+          ls -lrt
+          
+          zip -r $(Build.ArtifactStagingDirectory)/$(ms-repo-name).zip $(Build.SourcesDirectory)/*
+
+        displayName: 'Copy JAR and TAR files to merged directory'
+
+          
+      - script: |
+          echo "Contents of Build.ArtifactStagingDirectory after copy:"
+          ls -lrt '$(Build.ArtifactStagingDirectory)'
+
+        displayName: 'Debug: List Build Artifact Directory'
+      
+      - publish: $(Build.ArtifactStagingDirectory)
+        artifact: $(ms-repo-name)
+        env:
+          ms-repo-name: $(ms-repo-name)

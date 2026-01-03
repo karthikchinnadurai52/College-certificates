@@ -1,0 +1,107 @@
+parameters:
+  - name: Service
+    type: string
+  - name: environment
+    type: string
+stages:
+  - stage: RollbackAppService    
+    jobs:
+      - job: Manual_Intervention
+        timeoutInMinutes: 10
+        pool: server
+        steps:          
+          - task: ManualValidation@1
+            inputs:
+              notifyUsers: 'Digital_Infra_Team'
+              instructions: "Please Approve the Restart for MS: ${{ parameters.Service }} for Env ${{ parameters.environment }} "
+              approvers: "Digital_Infra_Team'
+              allowApproversToApproveTheirOwnRuns: true
+            condition: eq('${{ parameters.environment }}', 'PROD')
+
+      - job: RestartAppServiceAndVerify
+        dependsOn: Manual_Intervention
+        condition: or(succeeded(), eq(dependencies.Manual_Intervention.result, 'skipped'))
+        steps:       
+        - script: |
+            echo "MicroService=${{ parameters.Service }} and environment: ${{ parameters.environment }}"
+            echo "##vso[build.addbuildtag]Env=${{ parameters.environment }}, MicroService=${{ parameters.Service }}"
+          displayName: 'Set Tag'
+
+        - task: HelmInstaller@1
+          inputs:
+            helmVersionToInstall: 'latest'
+        
+        - task: KubectlInstaller@0
+          inputs:
+            kubectlVersion: 'latest'
+            
+        # Step 1: Get last revision, rollback and Previous Image
+        - task: AzureCLI@2
+          name: Rollback
+          inputs:
+            azureSubscription: 'AKS-cluster'
+            scriptType: 'bash'
+            scriptLocation: 'inlineScript'
+            inlineScript: |
+              # get kubeconfig for AKS cluster
+              az aks get-credentials --resource-group $(AzureResourceGroup) --name $(KubernetesCluster) --overwrite-existing
+              kubectl config use-context $(KubernetesCluster)
+              # now kubectl/helm can talk to cluster
+              helm ls -n $(Namespace) | grep $(serviceName)
+              REVISION=$(helm history $(serviceName) -n $(Namespace) -o json   | jq '[.[] | select(.status=="superseded" or .status=="deployed")] | last | .revision')
+              echo $REVISION
+              echo "##vso[task.setvariable variable=PREV_REVISION;isOutput=true]$REVISION"
+              helm rollback $(serviceName) $REVISION -n $(Namespace)
+              kubectl rollout status deploy $(serviceName) -n $(Namespace)
+              sleep 60
+              IMAGE=$(kubectl get deploy $(serviceName) -n $(Namespace) -o jsonpath='{.spec.template.spec.containers[0].image}')
+              echo "Previous image: $IMAGE"
+              TAG=$(echo "$IMAGE" | cut -d':' -f2)
+              echo "##vso[task.setvariable variable=PREV_TAG;isOutput=true]$TAG"
+        
+        - script: |
+            echo "Previous revision: $(Rollback.PREV_REVISION)"
+            echo "Previous Image: $(Rollback.PREV_TAG)"
+            TAG=$(Rollback.PREV_TAG)
+            echo $TAG
+            git stash
+            pwd
+            ls -lrt
+            git config --global --unset-all user.name
+            git config --global --unset-all user.email
+            git remote -v
+            git config --global user.email "svc_arrow_teamcity@arrow.com"
+            git config --global user.name "Arrow_Digital_CICD"
+            git remote set-url origin https://$(BB_USERNAME):$(BB_TOKEN)@bitbucket.org/arrowecommerce/aks-configuration
+            git branch
+            echo "-------------"
+            git fetch origin
+            git checkout -f $(echo master | sed 's|refs/heads/||')
+            git pull origin master --rebase
+            git branch
+            echo "-------------"
+            git checkout -b $TAG
+            git branch
+            echo "-------------"
+            echo $TAG
+            ls -lrt
+            cat charts/services-values/$(config)/myarrow-dscp/$(serviceName).yaml | grep -w tag
+            sed -i "s/\(tag: *\).*/\1\'$TAG\'/" charts/services-values/$(config)/myarrow-dscp/$(serviceName).yaml
+              # Commit and push the changes
+            git add charts/services-values/$(config)/myarrow-dscp/$(serviceName).yaml
+            echo "-------------"
+            git commit -m "[ADO] Updating $(config) for '$(serviceName)'"
+            echo "-------------"
+            git push origin $TAG
+            # Checkout master and merge the new branch
+            # Create and checkout the local master branch
+            git checkout -f master
+            git pull origin master 
+            #git pull --rebase origin master  || git pull origin master 
+            git merge --no-ff $TAG
+            git push origin master 
+            # Delete the feature branch locally
+            git branch -d $TAG
+            # Delete the feature branch on the remote
+            git push origin --delete $TAG
+          displayName: Updating Tag in Bitbucket

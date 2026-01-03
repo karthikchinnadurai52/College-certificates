@@ -1,0 +1,50 @@
+stages:
+  - stage: FortifyScanning
+    dependsOn: BuildFortifyArtifacts
+    jobs:
+    - job: FortifyScanning
+      workspace:
+        clean: all
+      steps:        
+      - download: current
+        artifact: $(ms-name)
+        displayName: 'Download Build Artifact'
+      - checkout: ms-repo
+        clean: true
+        fetchDepth: 1
+        lfs: false
+        persistCredentials: true
+        displayName: 'Checkout Code'        
+      - script: |
+          echo "Build ArtifactStagingDirectory"
+          ls -lrt '$(Pipeline.Workspace)/$(ms-name)/'
+          ls -lrt '$(Pipeline.Workspace)/s/'
+          echo "---Set the Path------"
+  
+          export PATH=/ado_nfs/packages/security-fortify:$PATH
+          export JAVA_HOME=/ado_nfs/packages/jdks/jdk-21
+          export PATH=$JAVA_HOME/bin:$PATH
+          echo "Updated PATH: $PATH"
+          echo "JAVA_HOME: $JAVA_HOME"
+  
+          echo "----Doing Zip the code -------"
+
+          zip -r $(Pipeline.Workspace)/$(ms-name).zip $(Pipeline.Workspace)/$(ms-name)/ $(Pipeline.Workspace)/s/ -x "$(Pipeline.Workspace)/s/ado/*" "$(Pipeline.Workspace)/s/.git/*" "$(Pipeline.Workspace)/s/.gitignore"
+          
+          echo "---FodUpload Scanning Start------"
+          java -jar /ado_nfs/packages/security-fortify/fodupload.jar -z $(Pipeline.Workspace)/$(ms-name).zip  -ac "${FORTIFY_AC_KEY}" "${FORTIFY_AC_SECRET}" -rid ${rid} -purl "${purl}" -aurl "${aurl}" -tenantCode ${tenantCode} -technologyStackId ${technologyStackId} -entitlementPreferenceType ${entitlementPreferenceType} -auditPreferenceId "Automated" -assessmentTypeId ${assessmentTypeId} -languageLevelId ${languageLevelId} -runOpenSourceScan
+          sleep 300
+          echo "---FodUpload Scanning End------" 
+        displayName: 'Download, Zip, and Upload to Fortify'
+        env:
+          ms-name: $(ms-name)
+          FORTIFY_AC_KEY: $(FORTIFY_AC_KEY)
+          FORTIFY_AC_SECRET: $(FORTIFY_AC_SECRET)
+          rid: $(rid)
+          purl: $(purl)
+          aurl: $(aurl)
+          tenantCode: $(tenantCode)
+          technologyStackId: $(technologyStackId)
+          entitlementPreferenceType: $(entitlementPreferenceType)
+          assessmentTypeId: $(assessmentTypeId)
+          languageLevelId: $(languageLevelId)

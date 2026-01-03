@@ -1,0 +1,74 @@
+
+stages:
+  - stage: BBSyncAdobeRepo
+    jobs:
+    - job: BBSyncAdobeRepo
+      workspace:
+        clean: all
+      steps:
+      - powershell: |
+          Write-Host "Cleaning BUILD_SOURCESDIRECTORY"
+          Remove-Item -Recurse -Force "$env:BUILD_SOURCESDIRECTORY\*"
+        displayName: 'Clean BUILD_SOURCESDIRECTORY'
+      - script: |
+          
+          echo "Cleaning artifact staging directory..."
+          rm -rf $(Build.ArtifactStagingDirectory)/*
+          pwd
+          ls -lrt
+        displayName: 'Clean Artifact Staging Directory'          
+            
+      - checkout: self
+        clean: true
+        fetchDepth: 1
+        lfs: false
+        persistCredentials: true
+        displayName: 'Checkout BB Repo Code'
+
+      - script: |
+          set -e
+          echo "BB Repo branch"
+          echo "--BB Current Branch---"
+          git branch      
+          pwd
+          ls -lrt
+          echo "--BB All Branch---"
+          git branch -a 
+          ls -lrt
+          echo "Fetching the latest commit message"
+          latest_commit_message=$(git log -1 --pretty=%B)
+          echo "Latest commit message: $latest_commit_message"
+          echo "-- Adobe clone Branch---"
+          git clone https://$(REPO_USERNAME):$(REPO_PAT)@git.cloudmanager.adobe.com/arrow/arrow-dxp/
+          cd arrow-dxp/
+          echo "Adobe Current Branch"
+          git branch
+          echo "Adobe All Branch"
+          git branch -a
+          echo "-----"
+          git checkout "$(Build.SourceBranchName)"
+          echo "-----Adobe Current Branch Data"
+          ls -lrt
+        
+          echo "-----"
+          git pull --rebase origin "$(Build.SourceBranchName)" || git pull origin "$(Build.SourceBranchName)"
+     
+          rm -rf *
+          
+          rsync -av --exclude='.git' --exclude='.gitignore' --exclude='.gitmodules' --exclude='ado/' ../* .
+          rm -rf arrow-dxp
+          echo "-----"
+          pwd
+
+          git status
+          git add .
+          # Check if there are any changes before committing
+          echo "--Check if there are any changes before committing---"
+          git status
+          git commit -m "$latest_commit_message"
+          git push origin "$(Build.SourceBranchName)"
+
+          echo "-----"
+          ls -lrt
+     
+        displayName: 'BBRepo SyncWith AdobeRepo'

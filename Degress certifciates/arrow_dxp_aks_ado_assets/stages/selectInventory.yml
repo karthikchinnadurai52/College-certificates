@@ -1,0 +1,14 @@
+stages:
+  - stage: SelectedInventory
+    jobs:
+    - job: SelectedInventory
+    - deployment: ${{ parameters.environment }}
+      environment: $(ms-repo-name)
+      strategy:
+        runOnce:
+          deploy:
+            steps:
+              - script: |
+                  echo "environment: $(environment)"
+                  echo "##vso[build.addbuildtag]Env=$(environment)"                    
+                displayName: 'Selected Inventory and Set Tag'

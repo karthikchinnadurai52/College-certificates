@@ -1,0 +1,175 @@
+
+stages:
+
+- stage: BuildAndPublishImage
+  displayName: Build And Publish Image
+  jobs:
+  - job: BuildAndPublishImage
+    steps:
+    - powershell: |
+        Write-Host "Clean Build Source Directory"
+         Remove-Item -Recurse -Force "$env:BUILD_SOURCESDIRECTORY\*"
+
+      displayName: 'Clean Build Source Directory' 
+    - script: |        
+        echo "Cleaning artifact staging directory..."
+        rm -rf $(Build.ArtifactStagingDirectory)/*
+
+      displayName: 'Clean Artifact Staging Directory' 
+      
+    - task: KubectlInstaller@0
+      inputs:
+        kubectlVersion: 'latest'
+        
+    - task: HelmInstaller@1
+      inputs:
+        helmVersion: 'latest'  
+        
+    - checkout: ms-repo-name
+      clean: true
+      fetchDepth: 1
+      lfs: false
+      
+    - checkout: helm-repo-name
+      clean: true
+      fetchDepth: 1
+      lfs: false
+
+    - task: CmdLine@2
+      displayName: 'Display IMAGE_NAME and ImageTag Variables'
+      inputs:
+        script: |
+          cd $(msRepoName)
+          ls -lrt
+          ls -lrt '$(Build.SourcesDirectory)/$(helmRepoName)/charts/backend'
+        
+          lastCommitId=$(git rev-parse HEAD)
+          echo "Last Commit ID: $lastCommitId"
+          CommitId=$(echo $lastCommitId | cut -c 1-7)
+          echo "Short Commit ID: $CommitId"
+          echo "ImageName : $(ImageName)"
+          echo "Image Tag: DEV-$(Build.BuildNumber)"
+          echo "##vso[task.setvariable variable=CommitId]$CommitId"
+
+          Imagetag=DEV-$CommitId.$(Build.BuildNumber)
+
+          echo "##vso[task.setvariable variable=Imagetag]$Imagetag"
+          echo "New ImageName and ImageTag:  $(ImageName):$Imagetag"
+    - task: Docker@2
+      displayName: Build an Docker image
+      inputs:
+        command: 'build'
+        containerRegistry: 'Container-Registry'
+        repository: '$(ImageName)'
+        Dockerfile: '**/Dockerfile'
+        tags: '$(Imagetag)'
+        arguments: --build-arg STOREPASS=$(STOREPASS)
+    - task: Docker@2
+      displayName: Push Docker image to ACR
+      inputs:
+        command: 'push'
+        containerRegistry: 'Container-Registry'
+        repository: '$(ImageName)'
+        tags: '$(Imagetag)'
+
+    - template: ../steps/wizscanning.yml   
+      parameters:
+        wizVulnerablePkgCRITICAL: $(wizVulnerablePkgCRITICAL)
+        wizVulnerablePkgHIGH: $(wizVulnerablePkgHIGH)
+        wizVulnerablePkgMEDIUM: $(wizVulnerablePkgMEDIUM)
+        wizVulnerablePkgLOW: $(wizVulnerablePkgLOW)
+        wizVulnerabilitiesCRITICAL: $(wizVulnerabilitiesCRITICAL)
+        wizVulnerabilitiesHIGH: $(wizVulnerabilitiesHIGH)
+        wizVulnerabilitiesMEDIUM: $(wizVulnerabilitiesMEDIUM)
+        wizVulnerabilitiesLOW: $(wizVulnerabilitiesLOW) 
+      
+    - task: CmdLine@2
+      displayName: Delete Image from Agent
+      condition: succeededOrFailed()
+      inputs:
+        script: |
+          echo "After Push delete the Image from Agent"
+          docker images
+          docker rmi '$(ImageName):$(Imagetag)'
+          docker images
+          
+    - script: |
+        echo "Imagetag : $(Imagetag)"
+        cd $(Build.SourcesDirectory)/$(helmRepoName)/  
+        
+        sed -i "s|\(tag:\s*\)'.*'|\1'$(Imagetag)'|" charts/services-values/$(currEnv)/$(msRepoName).yaml
+        
+        cat charts/services-values/$(currEnv)/$(msRepoName).yaml
+      displayName: "Update ImageName"
+
+      
+    - task: HelmDeploy@1
+      displayName: Deploy New Image '$(msRepoName)'
+      inputs:
+        connectionType: 'Azure Resource Manager'
+        azureSubscription: '$(azureSubscription)'
+        azureResourceGroup: '$(azureResourceGroup)'
+        kubernetesCluster: '$(kubernetesCluster)'
+        namespace: '$(namespace)'
+        command: 'upgrade'
+        chartType: 'FilePath'
+        chartPath: '$(Build.SourcesDirectory)/$(helmRepoName)/charts/backend'
+        valueFile: '$(Build.SourcesDirectory)/$(helmRepoName)/charts/services-values/$(currEnv)/$(msRepoName).yaml'
+#        arguments: ' --install --history-max 3'
+        releaseName: '$(msRepoName)'
+        failOnStderr: true
+        
+    - script: |
+        echo "Imagetag : $(Imagetag)"
+        cd $(helmRepoName)
+        git config --global --unset-all user.name
+        git config --global --unset-all user.email
+
+        git remote -v
+        git config --global user.email "svc_arrow_teamcity@arrow.com"
+        git config --global user.name "Arrow_Digital_CICD"
+
+        git remote set-url origin https://$(BB_USERNAME):$(BB_TOKEN)@bitbucket.org/arrowecommerce/$(helmRepoName)
+        echo "-------------"
+        git config --list
+        echo "-------------"
+        git config --global --list
+        echo "-------------"
+        git config --local --list
+        echo "-------------"
+        git fetch origin
+        git checkout $(echo ado-pipeline | sed 's|refs/heads/||')
+        git branch
+        echo "-----"
+
+        git checkout -b $(Imagetag)
+        git branch
+
+        #sed -i "s/tag: \".*\"/tag: \"$(Imagetag)\"/" charts/services-values/'$(currEnv)'/'$(msRepoName)'.yaml
+        sed -i "s|\(tag:\s*\)'.*'|\1'$(Imagetag)'|" charts/services-values/$(currEnv)/$(msRepoName).yaml
+
+        # Commit and push the changes
+        git add charts/services-values/'$(currEnv)'/'$(msRepoName)'.yaml
+        #git commit -m "ADOImage: $(Imagetag)"
+        git commit -m "[ADO] Updating '$(currEnv)' for '$(msRepoName)'"
+        git push origin $(Imagetag)
+        # Checkout master and merge the new branch
+        # Create and checkout the local master branch
+        git checkout ado-pipeline 
+        git pull --rebase origin ado-pipeline  || git pull origin ado-pipeline 
+        git merge --no-ff $(Imagetag)
+        git push origin ado-pipeline 
+  
+        # Delete the feature branch locally
+        git branch -d $(Imagetag)
+        # Delete the feature branch on the remote
+        git push origin --delete $(Imagetag)
+
+  
+      displayName: 'Update ImageName in Bitbucket'
+
+      env:
+        currEnv: $(currEnv)
+        msRepoName: $(msRepoName)
+
+

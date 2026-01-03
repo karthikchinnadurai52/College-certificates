@@ -1,0 +1,73 @@
+parameters:
+  - name: Service
+    type: string
+  - name: environment
+    type: string
+stages:
+  - stage: RestartAppService    
+    jobs:
+      - job: Manual_Intervention
+        timeoutInMinutes: 10
+        pool: server
+        steps:          
+          - task: ManualValidation@1
+            inputs:
+              notifyUsers: 'Digital_Infra_Team'
+              instructions: "Please Approve the Restart for MS: ${{ parameters.Service }} for Env ${{ parameters.environment }} "
+              approvers: 'Digital_Infra_Team'
+              allowApproversToApproveTheirOwnRuns: true
+            condition: eq('${{ parameters.environment }}', 'No_Approval_PROD')
+
+      - job: RestartAppServiceAndVerify
+        dependsOn: Manual_Intervention
+        condition: or(succeeded(), eq(dependencies.Manual_Intervention.result, 'skipped'))
+        steps:       
+        - script: |
+            echo "MicroService=${{ parameters.Service }} and environment: ${{ parameters.environment }}"
+            echo "##vso[build.addbuildtag]Env=${{ parameters.environment }}, MicroService=${{ parameters.Service }}"
+                    
+          displayName: 'Set Tag' 
+        
+        - task: KubectlInstaller@0
+          displayName: 'Install Kubectl'
+          inputs:
+            kubectlVersion: 'latest'
+        # Rollout Restart
+        - task: Kubernetes@1
+          displayName: Rollout Restart
+          inputs:
+            connectionType: 'Azure Resource Manager'
+            azureSubscriptionEndpoint: 'AKS-cluster'
+            azureResourceGroup: '$(AzureResourceGroup)'
+            kubernetesCluster: '$(KubernetesCluster)'
+            namespace: '$(Namespace)'
+            command: 'rollout'
+            arguments: 'restart deployment/$(serviceName)'
+
+        # - task: AzureCLI@2
+        #   displayName: "${{ parameters.Service }} Rollout Restart"
+        #   inputs:
+        #     azureSubscription: 'AKS-cluster'
+        #     scriptType: bash
+        #     scriptLocation: inlineScript
+        #     inlineScript: | 
+        #       set -e
+        #       az aks command invoke --resource-group $(AzureResourceGroup) --name $(KubernetesCluster) --command "kubectl rollout restart deployment/$(serviceName) -n $(Namespace)"           
+        
+        # Wait for few seconds (optional delay for restart propagation)
+        - script: |
+            echo "Waiting for 30 seconds before checking rollout status..."
+            sleep 30
+          displayName: Wait 30 seconds for propagation
+        
+        # Verify Rollout Status
+        - task: Kubernetes@1
+          displayName: Verify Rollout Status
+          inputs:
+            connectionType: 'Azure Resource Manager'
+            azureSubscriptionEndpoint: 'AKS-cluster'
+            azureResourceGroup: '$(AzureResourceGroup)'
+            kubernetesCluster: '$(KubernetesCluster)'
+            namespace: '$(Namespace)'
+            command: 'rollout'
+            arguments: 'status deployment/$(serviceName)'

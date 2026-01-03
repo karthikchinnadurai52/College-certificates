@@ -1,0 +1,49 @@
+variables:
+  - name: poolName
+    value: digital_exf_core_lin
+  - name: helm-repo-name
+    value: aks-configuration
+  - name: BB_USERNAME
+    value: $(BBusername)    
+  - name: BB_TOKEN
+    value: $(BBtoken)
+
+### Deployment Approval Group ###
+  - name: myArrowApprovalGroupUAT
+    value: 'MyArrow Approvers'
+
+  - name: myArrowApprovalGroupPROD
+    value: 'MyArrow Prod Approvers'
+
+  - name: dscpApprovalGroup
+    value: 'DSCP Developers'
+
+### Fortify Variables ###
+
+  - name: aurl
+
+    value: 'https://api.ams.fortify.com/'
+
+  - name: entitlementPreferenceType
+
+    value: '2'
+
+  - name: languageLevelId
+
+    value: '39'
+
+  - name: purl
+
+    value: 'https://ams.fortify.com/'
+
+  - name: technologyStackId
+
+    value: '7'
+
+  - name: tenantCode
+
+    value: 'arrow'
+
+  - name: assessmentTypeID
+
+    value: '0'

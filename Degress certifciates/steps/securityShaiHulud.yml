@@ -1,0 +1,65 @@
+parameters:
+  - name: NODEJS_HOME
+    type: string
+    default: '/ado_nfs/packages/Node.js/node-v20.16.0-linux-x64'  
+    
+steps:
+  - task: Bash@3
+    displayName: "Run Shai-Hulud Detector"
+    inputs:
+      targetType: 'inline'
+      script: |
+      
+        export NODEJS_HOME=${{ parameters.NODEJS_HOME }}
+        export PATH=$NODEJS_HOME/bin:$PATH
+        
+        echo "==== Current Path detector directory ===="
+        pwd
+        
+        DETECTOR_DIR="$(System.DefaultWorkingDirectory)/tmp/detector"
+        mkdir -p "$DETECTOR_DIR"
+        
+        echo "==== Cloning detector repo ===="
+        git clone https://github.com/gensecaihq/Shai-Hulud-2.0-Detector.git "$DETECTOR_DIR"
+      
+        echo "==== Changing directory to detector ===="
+        cd "$DETECTOR_DIR"
+        ls -lrt
+
+        
+        echo "==== Installing Node dependencies ===="
+        npm ci --no-audit --no-fund
+      
+        # Set environment variables for the detector
+        export INPUT_FAIL_ON_CRITICAL="true"
+        export INPUT_FAIL_ON_HIGH="true"
+        export INPUT_WORKING_DIRECTORY="$(Build.SourcesDirectory)"
+
+        # Run the detector
+        LOG_FILE="$DETECTOR_DIR/shai-hulud-scan.log"
+        node dist/index.js --output-format=text > "$LOG_FILE"
+
+        # Check if the log file exists
+        if [[ ! -f "$LOG_FILE" ]]; then
+            echo "Log file not found at path: $LOG_FILE"
+            exit 1
+        fi
+
+        # Check for critical patterns or errors
+        if grep -q -e "::set-output name=status::affected" -e "::error" "$LOG_FILE"; then
+            echo "Log file contains critical issues or errors."
+            echo "Log file contents:"
+            cat "$LOG_FILE"
+            exit 1
+        else
+            echo "Log file does not contain any critical issues or errors."
+            echo "Log file contents:"
+            cat "$LOG_FILE"
+
+        fi
+        
+        echo "Deleting detector directory..."
+        rm -rf "$DETECTOR_DIR"
+        cd "$DETECTOR_DIR"
+        ls -lrt
+        echo "Cleanup completed."

@@ -1,0 +1,15 @@
+##arrow_dxp_ssr pipeline
+
+stages:
+
+ # STAGE - for buildCode a nodejs code
+ - template: ../../arrow_dxp_ssr_ado_assets/stages/azure-pipelines-build.yml@template-repo
+
+ # STAGE - for buildCode a Fortify scanning code
+ - ${{ if and(ne(variables['Build.SourceBranchName'], 'develop'), ne(variables['Build.SourceBranchName'], 'main')) }}:
+   - template: ../../arrow_dxp_ssr_ado_assets/stages/fortifyScanning.yml@template-repo
+
+ # STAGE - for buildCode a Fortify result code   
+ - ${{ if and(ne(variables['Build.SourceBranchName'], 'develop'), ne(variables['Build.SourceBranchName'], 'main')) }}:
+   - template: ../../arrow_dxp_ssr_ado_assets/stages/retrieveFortifyScanResults.yml@template-repo
+    

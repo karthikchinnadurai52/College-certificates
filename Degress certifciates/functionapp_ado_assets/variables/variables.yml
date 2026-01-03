@@ -1,0 +1,27 @@
+parameters:
+  - name: Environment
+    type: string
+    default: ''
+
+variables:
+  poolName: 'digital_exf_core_lin'
+  publishDir: '$(Build.SourcesDirectory)/'
+  publishzip: '$(Build.ArtifactStagingDirectory)/arrowgpt-$(Build.BuildNumber).zip'
+  packagezip: '$(Pipeline.Workspace)/$(artifactName)/arrowgpt-$(Build.BuildNumber).zip'
+  artifactName: 'arrowgpt-app'
+  #yourServiceConnection: 'digital-aem-func-dev-sp'
+  environment: '${{ parameters.Environment }}'
+###Fortify Variables
+  ms-repo-name: 'aem-arrowgpt-connector'
+  rid: "1634831"
+
+  # Set functionApp based on environment
+  ${{ if eq(parameters.Environment, 'Dev') }}:
+      functionApp: 'digital-func1-aem-ai-dev'
+      yourServiceConnection: 'digital-aem-func-dev-sp'
+  ${{ if eq(parameters.Environment, 'QA') }}:
+      functionApp: 'digital-func1-aem-ai-qual'
+      yourServiceConnection: 'digital-aem-func-qa-sp'
+  ${{ if eq(parameters.Environment, 'Prod') }}:
+      functionApp: 'digital-func1-aem-ai-prod'
+      yourServiceConnection: 'digital-aem-func-prd-sp'

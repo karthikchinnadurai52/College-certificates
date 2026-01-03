@@ -1,0 +1,45 @@
+stages:
+  - stage: DeployMS
+    displayName: DeployMS
+    jobs:
+    - job: DeployMS
+      steps:
+      - checkout: helm-repo-name
+        persistCredentials: true
+        fetchDepth: 0
+        clean: true
+        
+      - task: KubectlInstaller@0
+        inputs:
+          kubectlVersion: 'latest'
+          
+      - task: HelmInstaller@1
+        inputs:
+          helmVersion: 'latest'
+      
+      # Step 2: Render Helm Templates into a File
+      - task: Bash@3
+        displayName: "Generate Helm Templates into All_Service.yaml"
+        inputs:
+          targetType: 'inline'
+          script: |
+            ls -lrt 
+            echo "$(ms_env)"
+            helm template backend $(find backend/$(ms_env)/ -type f -name "*.yaml" | sort | sed 's/^/-f /') >All_Service.yaml
+            cat All_Service.yaml
+            echo "Generated All_Service.yaml"
+
+      
+      # Step 3: Apply the YAML file to AKS Cluster
+      - task: Kubernetes@1
+        inputs:
+          connectionType: 'Azure Resource Manager'
+          azureSubscriptionEndpoint: 'AKS-cluster'
+          azureResourceGroup: '$(azureResourceGroup)'
+          kubernetesCluster: '$(aksClusterName)'
+          namespace: '$(NamespaceID)'
+          command: 'apply'
+          useConfigurationFile: true
+          configuration: 'All_Service.yaml'
+          secretType: 'dockerRegistry'
+          containerRegistryType: 'Azure Container Registry'

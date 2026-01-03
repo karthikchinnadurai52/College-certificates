@@ -1,0 +1,60 @@
+# Created Pipeline to restart the K8s Service depend on the environment 
+
+trigger: none 
+
+pr: none
+
+pool:
+  name: digital_exf_core_lin
+
+parameters:
+- name: environment
+  displayName: Environment Name
+  type: string
+  default: 'DEV'
+  values:
+  - DEV
+  - QA
+  - UAT
+  - PROD
+ 
+- name: Service
+  displayName: Micro Service Name
+  type: string
+  default: 'service-dscp-admin'
+  values:
+  - service-dscp-admin
+  - service-dscp-agedinventory
+  - service-dscp-blob
+  - service-dscp-chatbot
+  - service-dscp-customerdetails
+  - service-dscp-customerearlywarning
+  - service-dscp-demand
+  - service-dscp-financereports
+  - service-dscp-gapreports
+  - service-dscp-inventory
+  - service-dscp-partdetails
+  - service-dscp-reportgeneration
+  - service-dscp-reportpublisher
+  - service-dscp-socket
+  - service-dscp-solrmonitor
+  - service-dscp-supplierdetails
+  - service-dscp-supply
+  - service-dscp-template
+  - service-dscp-user
+  - service-dscp-userpreference
+  - service-dscp-userreports
+  - service-dscp-vmireports
+  
+variables:
+  - group: myarrow-${{ parameters.environment }}
+  - template: ../variables/variables.yml
+  - name: serviceName
+    value: ${{ parameters.Service }}
+      
+stages:
+
+  - template: ../stages/rollbackServiceDscp.yml@self
+    parameters:
+      environment: ${{ parameters.environment }}
+      Service: ${{ parameters.Service }}

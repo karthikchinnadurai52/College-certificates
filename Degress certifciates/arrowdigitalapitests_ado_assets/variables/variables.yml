@@ -1,0 +1,12 @@
+variables:
+  - name: currentPool
+
+    value: 'test_automation_pool_win'
+
+  - name: newmanHome
+
+    value: 'C:\Users\ado_win_svc\AppData\Roaming\npm'
+
+  - name: npmHome
+
+    value: 'C:\Program Files\nodejs'

@@ -1,0 +1,73 @@
+# Created Pipeline to restart the K8s Service depend on the environment 
+
+trigger: none 
+
+pr: none
+
+pool:
+  name: digital_exf_core_lin
+
+parameters:
+- name: environment
+  displayName: Environment Name
+  type: string
+  default: 'DEV'
+  values:
+  - DEV
+  - QA
+  - UAT
+  - PROD
+ 
+- name: Service
+  displayName: Micro Service Name
+  type: string
+  default: 'service-mfi-auth-component'
+  values:
+  - service-ar-transactions
+  - service-blob
+  - service-checkout
+  - service-customer-broadcast
+  - service-email
+  - service-errors
+  - service-ext-users
+  - service-feature-flags
+  - service-forecast
+  - service-mfi-auth-component
+  - service-orderhistory
+  - service-orders
+  - service-orders-api
+  - service-orders-processor
+  - service-parts
+  - service-payment
+  - service-poupload
+  - service-price-and-avail
+  - service-prices
+  - service-product-notification
+  - service-products
+  - service-products-catalog
+  - service-properties
+  - service-purchaseorder
+  - service-pushpull
+  - service-quote-cart
+  - service-quotes
+  - service-reports
+  - service-security
+  - service-shopping-cart
+  - service-slack
+  - service-socket
+  - service-trade-compliance
+  - service-user
+  - service-user-admin
+  
+variables:
+  - group: myarrow-${{ parameters.environment }}
+  - template: ../variables/variables.yml
+  - name: serviceName
+    value: ${{ parameters.Service }}
+      
+stages:
+
+  - template: ../stages/restartServiceMyArrow.yml@self
+    parameters:
+      environment: ${{ parameters.environment }}
+      Service: ${{ parameters.Service }}

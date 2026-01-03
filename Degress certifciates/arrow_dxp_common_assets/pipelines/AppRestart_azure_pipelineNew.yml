@@ -1,0 +1,58 @@
+# Docker
+# Build a Docker image
+## https://docs.microsoft.com/azure/devops/pipelines/languages/docker
+
+trigger: none 
+#- main
+pr: none
+
+pool:
+  name: $(poolName)
+  #vmImage: 'ubuntu-latest'
+
+parameters:
+- name: environment
+  displayName: Environment Name
+  type: string
+  default: 'dev'
+  values:
+  - dev
+  - qa
+  - uat
+
+- name: Product
+  displayName: Product Name
+  type: string
+  default: 'myarrow'
+  values:
+  - myarrow
+  - dxp
+
+  
+- name: Service
+  displayName: Micro Service Name
+  type: string
+  default: 'ms-search-service'
+
+
+variables:
+  - group: restart-app-${{ parameters.environment }}
+  - name: msServiceName
+    value: ${{ parameters.Service }}
+  - name: namespace
+    value: '${{ parameters.Product }}-${{ parameters.environment }}'
+      
+stages:
+
+  - stage: RestartAppServiceAndVerify
+    displayName: "Restarting ${{ parameters.Service }} in Env ${{ parameters.environment }}."
+    jobs:
+      - template: ../jobs/ManualIntervention.yml
+        parameters:
+          Service: ${{ parameters.Service }}
+          environment: ${{ parameters.environment }}
+
+      - template: ../jobs/RestartAppServiceAndVerify.yml
+        parameters:
+          Service: ${{ parameters.Service }}
+          environment: ${{ parameters.environment }}

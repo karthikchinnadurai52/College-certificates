@@ -1,0 +1,22 @@
+##arrow_dxp_hotfix pipeline
+
+stages:
+
+ # STAGE - for buildCode a Java code
+   
+   - template: ../../arrow_dxp_ado_assets/stages/BuildJob.yml@template-repo
+     parameters:
+       JAVA_HOME: '/ado_nfs/packages/jdks/jdk-11'
+       M2_HOME: '/ado_nfs/packages/apache-maven-3.9.6'
+       ARTIFACT_JAR_NAME: '*.*'
+
+ # STAGE - for BBSyncJob scanning code
+
+   - template: ../../arrow_dxp_ado_assets/stages/BBSyncJobHotfix.yml@template-repo
+
+# # STAGE - for buildCode And Deploy containers   
+
+   - template: ../../arrow_dxp_ado_assets/stages/BuildImageWizDeployHotfix.yml@template-repo
+   
+
+    

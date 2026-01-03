@@ -1,0 +1,284 @@
+variables:
+  - name: currentPool
+
+    value: 'digital_exf_core_win'
+
+  - name: currentAgent
+
+    value: 'checkoutAgent'
+
+  - name: adoWinSvcUser
+
+    value: 'ARWCLOUD\ado_win_svc'
+
+  - name: teamsTestWorkflowUrl
+
+    value: 'https://prod-97.westus.logic.azure.com:443/workflows/403f99dd836544499b177a479a1f6e54/triggers/manual/paths/invoke?api-version=2016-06-01&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=IEYKzSJOQRK3hFhY7gC2mXB_meHyJq4kOTs1a1lRCQs'
+
+  - name: teamsWorkflowUrl
+
+    value: 'https://default0beb0c359cbb4feb99e5589e415c79.44.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/ffbbe1c6718f4ef39b5ea3ebed772f78/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=ER8QvOlLbbP5IL96rrp3usdvGM3ys3XfTcy8SEjImuc'
+
+  - name: organization
+
+    value: 'arwdevops'
+
+  - name: projectId
+
+    value: 'fbab331c-0cf5-4934-a5d4-064f117ab02d'
+
+  - name: deploymentTeamId
+
+    value: "a3cc79d5-2b5a-4d30-a352-0877cab97e2f"
+
+  - name: baseWebFolder
+
+    value: 'ADO'
+
+  - name: apiVersion
+
+    value: '6.0'
+
+  - name: appName
+
+    value: 'arrow-app-checkout'
+
+  - name: app
+
+    value: 'checkout'
+
+  - name: scriptsPath
+
+    value: 'C:\scripts_checkout'
+
+  - name: automationProject
+
+    value: 'fbab331c-0cf5-4934-a5d4-064f117ab02d'
+
+  - name: newRelicApplicationId
+
+    value: '34790753'
+
+  - name: nodePath
+
+    value: 'E:\nodejs\node-v16_17_1'
+
+  - name: npmRegistry
+
+    value: 'https://pkgs.dev.azure.com/arwdevops/digital/_packaging/npm-feed/npm/registry/'
+
+  - name: npmRegistryNoProtocol
+
+    value: '//pkgs.dev.azure.com/arwdevops/digital/_packaging/npm-feed/npm/registry/:_authToken='
+
+  - name: iisSiteName
+
+    value: 'Checkout'
+  
+  - name: artifactStagingLocation
+
+    value: 'C:\artifact_staging_location\checkout'
+
+  - name: approvers
+
+    value: 'Storefront_Developer_Admin'
+
+  - name: fortifySkipApproversList
+
+    value: 'Storefront_Developer_Admin, Storefront_Developer, Digital_ADO_Deployment_Team'
+
+  - name: fortifySkipNotificationList
+
+    value: 'SkippedSecurityScans-Alert@arrow.com'
+
+  - name: scanCentralPath
+
+    value: 'E:\Fortify_ScanCentral_Client_Latest_x64\bin\'
+
+  - name: javaHome
+
+    value: 'C:\Program Files\OpenLogic\jdk-21.0.5.11-hotspot\'
+
+
+  ## Deployment Targets ##
+  - name: devDeploymentTargets
+
+    value: 'UW1VMMAAP001D'
+
+  - name: qaDeploymentTargets
+
+    value: 'UW1VMSCCD001Q'
+
+  - name: stagingSA1DeploymentTargets
+
+    value: 'UW1VMMAAP261S'
+
+  - name: stagingUW1DeploymentTargets
+
+    value: 'UW1VMMAAP201S'
+
+  - name: stagingWE1DeploymentTargets
+
+    value: 'UW1VMMAAP231S'
+
+  - name: uatDeploymentTargets
+
+    value: 'UW1VMMAWS001U,UW1VMMAWS002U'
+
+  - name: prodUW1DeploymentTargets
+
+    value: 'UW1VMMAAP001P,UW1VMMAAP002P'
+
+  - name: prodWE1DeploymentTargets
+
+    value: 'WE1VMMAAP001P,WE1VMMAAP002P'
+
+  - name: prodSA1DeploymentTargets
+
+    value: 'SA1VMMAAP001P,SA1VMMAAP002P'
+
+  ### Fortify variables ###
+  - name: auditPreferenceId
+
+    value: 'Automated'
+
+  - name: aurl
+
+    value: 'https://api.ams.fortify.com/'
+
+  - name: entitlementPreferenceType
+
+    value: '1'
+
+  - name: fortifyJarLocation
+
+    value: 'E:\FortifyUploader\FodUpload.jar'
+
+  - name: languageLevelId
+
+    value: '30'
+
+  - name: purl
+
+    value: 'https://ams.fortify.com/'
+
+  - name: releaseID
+
+    value: '1187580'
+
+  - name: technologyStackId
+
+    value: '16'
+
+  - name: tenantCode
+
+    value: 'arrow'
+
+  - name: assessmentTypeID
+
+    value: '274'
+
+
+  ### Semantic versioning variables ### 
+  - name: BuildYear
+
+    value: $[format('{0:yyyy}', pipeline.startTime)]
+
+  - name: BuildMonth
+
+    value: $[format('{0:MM}', pipeline.startTime)]
+
+  - name: BuildDay
+
+    value: $[format('{0:dd}', pipeline.startTime)]
+    
+  - name: BuildNumber
+
+    value: $(Build.BuildId)
+
+  ### Automation Triggers ##
+  - name: QAautomationPipelineId1
+
+    value: '78'
+
+  - name: UATautomationPipelineId1
+
+    value: '55'
+
+  - name: SA1automationPipelineId1
+
+    value: '198'
+
+  - name: WE1automationPipelineId1
+
+    value: '200'
+
+  - name: UW1automationPipelineId1
+
+    value: '199'
+
+  ### Environnment Names ###
+  - name: devEnv
+
+    value: 'dev'
+
+  - name: qaEnv
+
+    value: 'qa'
+
+  - name: stgUw1Env
+
+    value: 'staging_uw1'
+
+  - name: stgWe1Env
+
+    value: 'staging_we1'
+
+  - name: stgSa1Env
+
+    value: 'staging_sa1'
+
+  - name: uatEnv
+
+    value: 'uat'
+
+  - name: prdUw1Env
+
+    value: 'prod_uw1'
+
+  - name: prdWe1Env
+
+    value: 'prod_we1'
+
+  - name: prdSa1Env
+
+    value: 'prod_sa1'
+
+  ### Install directory on app server ##
+  - name: devInstallDir
+
+    value: 'dev'
+
+  - name: qaInstallDir
+
+    value: 'qa'
+
+  - name: stagingInstallDir
+
+    value: 'staging'
+
+  - name: uatInstallDir
+
+    value: 'uat'
+
+  - name: ProdUW1InstallDir
+
+    value: 'prod'
+
+  - name: ProdWE1InstallDir
+
+    value: 'prod'
+
+  - name: ProdSA1InstallDir
+
+    value: 'prod'

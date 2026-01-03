@@ -1,0 +1,72 @@
+variables:
+
+###Pipeline Variables
+  - name: poolName
+    value: "digital_exf_core_lin"
+  - name: msRepoName
+    value: "ms-search-service"
+  - name: msBranch
+    value: "master"    
+  - name: helmRepoName
+    #value: "aks-configuration"
+    value: "testado"
+  - name: helmBranch
+    #value: "ado-pipeline" 
+    value: "k8s-stack"   
+  - name: poolName
+    value: digital_exf_core_lin
+  - name: ImageName
+    value: "arrowdigitalgroup/$(msRepoName)"
+  - name: NamespaceID
+    value: dxp-dev
+  - name: azureResourceGroup
+    value: 'rg-uw1_test_arrow_aks'
+  - name: aksClusterName
+    value: 'uw1akmaap001t'
+  - name: STOREPASS
+    value: changeit    
+  - name: BB_USERNAME
+    value: $(BBusername)    
+  - name: BB_TOKEN
+    value: $(BBtoken) 
+
+
+###Fortify Variables   
+    
+  - name: rid
+    value: ""  
+  - name: staticBaselineCritical
+    value: 20
+  - name: staticBaselineHigh
+    value: 20
+  - name: staticBaselineLow
+    value: 20
+  - name: staticBaselineMedium
+    value: 20
+  - name: debrickedBaselineCritical
+    value: 20
+  - name: debrickedBaselineHigh
+    value: 20
+  - name: debrickedBaselineLow
+    value: 20
+  - name: debrickedBaselineMedium
+    value: 20
+###wiz Variables
+  - name: WIZ_SCAN
+    value: ""
+  - name: wizVulnerablePkgCRITICAL
+    value: 20
+  - name: wizVulnerablePkgHIGH
+    value: 20
+  - name: wizVulnerablePkgMEDIUM
+    value: 20
+  - name: wizVulnerablePkgLOW
+    value: 20
+  - name: wizVulnerabilitiesCRITICAL
+    value: 20
+  - name: wizVulnerabilitiesHIGH
+    value: 20
+  - name: wizVulnerabilitiesMEDIUM
+    value: 20
+  - name: wizVulnerabilitiesLOW
+    value: 30

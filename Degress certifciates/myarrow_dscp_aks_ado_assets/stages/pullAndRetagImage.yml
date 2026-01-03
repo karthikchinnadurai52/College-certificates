@@ -1,0 +1,66 @@
+ stages: 
+  - stage: PullAndRetagImage
+    displayName: Pulling docker image and re-tagging it
+    jobs:
+    - job: Manual_Intervention
+      timeoutInMinutes: 30
+      pool: server
+      steps:
+          - task: ManualValidation@1
+            timeoutInMinutes: 30
+            inputs:
+              instructions: 'Please validate the deployment'
+              notifyUsers: '$(dscpApprovalGroup)'
+              approvers: '$(dscpApprovalGroup)'
+              allowApproversToApproveTheirOwnRuns: true
+            condition: eq(variables['environment'], 'PROD')
+
+    -  job: PullingImageAndPush
+       dependsOn: Manual_Intervention
+       condition: or(succeeded(), eq(dependencies.Manual_Intervention.result, 'skipped'))
+       steps:
+        - checkout: k8s-config
+        - task: Docker@2
+          displayName: Login to registry
+          inputs:
+            containerRegistry: 'Container-Registry'
+            command: 'login'
+
+        - task: Bash@3
+          displayName: Retagging image
+          inputs:
+              targetType: 'inline'
+              script: |
+                  TAG="$(grep "tag:" charts/services-values/$(lowerEnv)/myarrow-dscp/$(ms-name).yaml | cut -d':' -f2 | tr -d "'" | sed "s/^ *//")"  
+                  echo $TAG
+                  echo "##vso[task.setvariable variable=TAG]$TAG"
+                  NewTAG="$(echo "$TAG" | sed "s/^$(lowerEnv)/$(env)/")"
+                  echo $NewTAG
+                  echo "##vso[task.setvariable variable=NewTAG]$NewTAG"
+                  mkdir -p $(Pipeline.Workspace)/variables
+                  echo "$NewTAG" > $(Pipeline.Workspace)/variables/$(Build.BuildNumber)
+                  cat $(Pipeline.Workspace)/variables/$(Build.BuildNumber)
+                  echo "##vso[build.addbuildtag]Env=$(env)"
+                  echo "##vso[build.addbuildtag]Image=$NewTAG"
+                  docker pull $(dockerRegistry)/$(dockerRepo)/$(ms-name):$TAG
+                  docker tag $(dockerRegistry)/$(dockerRepo)/$(ms-name):$TAG $(dockerRegistry)/$(dockerRepo)/$(ms-name):$NewTAG
+          
+        - task: Docker@2
+          displayName: Pushing image
+          inputs:
+            containerRegistry: 'Container-Registry'
+            repository: '$(dockerRepo)/$(ms-name)'
+            command: 'push'
+            tags: '$(NewTAG)'
+
+        - publish: $(Pipeline.Workspace)/variables
+          artifact: variables
+
+        - script: |
+            echo "After Push delete the Image from Agent"
+            docker images
+            docker rmi '$(dockerRegistry)/$(dockerRepo)/$(ms-name):$(TAG)'
+            docker rmi '$(dockerRegistry)/$(dockerRepo)/$(ms-name):$(NewTAG)'
+            docker images
+          displayName: Delete Image from Agent
+          condition: succeededOrFailed()

@@ -1,0 +1,27 @@
+parameters:
+  - name: Env
+    type: string
+  - name: functionApp
+    type: string
+  - name: deployApp
+    type: boolean
+  - name: instanceDownStatus
+    type: boolean
+
+stages:
+  - stage: InstanceDownStatus_${{ parameters.instanceDownStatus }}
+    displayName: 'InstanceDownStatus=${{ parameters.instanceDownStatus }} for ${{ parameters.Env }} FunctionApp'
+    jobs:
+      - job: InstanceDownStatus
+        displayName: 'InstanceDownStatus=${{ parameters.instanceDownStatus }} for ${{ parameters.Env }} FunctionApp'
+        steps:
+          - ${{ each functionApp in split(parameters.functionApp, ' ') }}:
+            - task: AzureCLI@2
+              displayName: 'Set InstanceDownStatus for ${{ functionApp }}'
+              inputs:
+                azureSubscription: "$(yourServiceConnection)"
+                scriptType: 'bash'
+                scriptLocation: 'inlineScript'
+                inlineScript: |
+                  echo "Setting InstanceDownStatus=$(instanceDownStatus) for ${{ functionApp }}"
+                  az functionapp config appsettings set --name "${{ functionApp }}" --resource-group $(resourceGroupName) --settings "InstanceDownStatus=$(instanceDownStatus)"

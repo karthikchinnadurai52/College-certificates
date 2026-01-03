@@ -1,0 +1,81 @@
+stages:
+- stage: BuildandPublishImage
+  displayName: Build & Publish Image
+  jobs:
+  - job: BuildandPublishImage
+  
+    steps:
+      - checkout: ms-repo
+      - script: |
+          cd $(Build.SourcesDirectory)/$(ms-name)
+          echo "$(Build.SourcesDirectory)/$(ms-name)"
+          timestamp="$(date +%Y%m%d%H%M%S)"
+          echo $timestamp
+          ###Fetching the commit hash for Image Version###
+          commitId="$(git rev-parse --short HEAD)"
+          echo $commitId 
+          echo "##vso[task.setvariable variable=commitId]$commitId"
+          imageVersion=$(env).$commitId.$timestamp
+          echo $imageVersion
+          echo "##vso[task.setvariable variable=imageVersion;isoutput=true]$imageVersion"
+          mkdir -p $(Pipeline.Workspace)/variables
+          echo "$imageVersion" > $(Pipeline.Workspace)/variables/$(Build.BuildNumber)
+          cat $(Pipeline.Workspace)/variables/$(Build.BuildNumber)
+          echo "##vso[build.addbuildtag]Env=$(env)"
+          echo "##vso[build.addbuildtag]Image=$imageVersion"
+          echo "##vso[task.setvariable variable=AZURE_ARTIFACTS_ENV_ACCESS_TOKEN;isOutput=true]$(System.AccessToken)"
+        name: setOutput
+
+      - publish: $(Pipeline.Workspace)/variables
+        artifact: variables
+      
+      - task: Docker@2
+        displayName: Build docker image
+        inputs:
+          containerRegistry: 'Container-Registry'
+          repository: '$(dockerRepo)/$(ms-name)'
+          command: 'build'
+          Dockerfile: '**/Dockerfile'
+          tags: '$(setOutput.imageVersion)'
+          arguments: '--no-cache --build-arg STOREPASS=$(STORE_PASS) --build-arg ADO_TOKEN=$(setOutput.AZURE_ARTIFACTS_ENV_ACCESS_TOKEN)'
+          
+      - script: |
+          pwd
+          docker save -o $(Build.ArtifactStagingDirectory)/$(ms-name)-$(setOutput.imageVersion).tar $(dockerRepo)/$(ms-name):$(setOutput.imageVersion)
+        displayName: 'Save Docker Image to TAR'
+      
+      - template: ../steps/wizscanning.yml@template-repo
+
+      # - script: |
+      #     # Exit on any error
+      #     # set -e
+      #     echo "Build ArtifactStagingDirectory"
+      #     ls -lrt '$(Build.ArtifactStagingDirectory)/'
+      #     echo "---------"
+      #     export PATH=/ado_nfs/packages/security-wiz:$PATH
+      #     wizcli auth --id $(WIZ_CLIENT_ID) --secret $(WIZ_CLIENT_SECRET)
+      #     echo "---------"
+      #     pwd
+      #     ls -lrt
+      #     wizcli docker scan --image $(Build.ArtifactStagingDirectory)/$(ms-name)-$(setOutput.imageVersion).tar --policy $(WIZ_POLICY)
+      #   displayName: 'WIZ Scanning'
+      #   continueOnError: true
+
+      - task: Docker@2
+        displayName: Push docker image
+        inputs:
+          containerRegistry: 'Container-Registry'
+          repository: '$(dockerRepo)/$(ms-name)'
+          command: 'push'
+          tags: '$(setOutput.imageVersion)'
+
+      - script: |
+          echo "After Push delete the Image from Agent"
+          docker images
+          docker rmi '$(dockerRepo)/$(ms-name):$(setOutput.imageVersion)'
+          docker images
+          ls $(Build.ArtifactStagingDirectory)/
+          rm -rf $(Build.ArtifactStagingDirectory)/$(ms-name)-$(setOutput.imageVersion).tar
+        displayName: Delete Image from Agent
+        condition: succeededOrFailed()
+          

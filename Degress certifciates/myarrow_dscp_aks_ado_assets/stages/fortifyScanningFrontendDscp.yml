@@ -1,0 +1,104 @@
+stages:
+  - stage: FortifyScanning
+    jobs:
+    - job: Manual_Intervention
+      timeoutInMinutes: 30
+      pool: server
+      steps:
+          - task: ManualValidation@1
+            timeoutInMinutes: 30
+            inputs:
+              instructions: 'Please validate the deployment'
+              notifyUsers: '$(dscpApprovalGroup)'
+              approvers: '$(dscpApprovalGroup)'
+              allowApproversToApproveTheirOwnRuns: true
+            condition: eq(variables['environment'], 'PROD')
+
+    - job: FortifyScanning
+      dependsOn: Manual_Intervention
+      condition: or(succeeded(), eq(dependencies.Manual_Intervention.result, 'skipped'))
+      steps:        
+      - checkout: ms-repo
+        clean: true
+        fetchDepth: 1
+        lfs: false
+        persistCredentials: true
+        displayName: 'Checkout Code'        
+      - script: |
+          cd $(Build.SourcesDirectory)/$(ms-name)
+          echo "$(Build.SourcesDirectory)/$(ms-name)"
+          ls -lrt
+          export PATH=/ado_nfs/packages/jdks/jdk-21/bin:$PATH
+          export PATH=/ado_nfs/packages/fortify-tools/ScanCentral/bin:$PATH
+          compressedFilePath="$(Build.SourcesDirectory)/$(ms-name)/$(Build.BuildId).zip"
+          echo $compressedFilePath
+          scancentral package -bt none -o $compressedFilePath -exclude "scripts" -exclude ".npmrc"
+          ls -lrt
+        displayName: Preparing Fortify Static File
+
+      - script: |
+          cd $(Build.SourcesDirectory)/$(ms-name)
+          ls -lrt
+          export PATH=/ado_nfs/packages/security-fortify:$PATH
+          export JAVA_HOME=/ado_nfs/packages/jdks/jdk-21
+          export PATH=$JAVA_HOME/bin:$PATH
+          echo "Updated PATH: $PATH"
+          echo "JAVA_HOME: $JAVA_HOME"
+          echo "---FodUpload Scanning Start------"
+          java -jar /ado_nfs/packages/security-fortify/fodupload.jar -z $(Build.SourcesDirectory)/$(ms-name)/$(Build.BuildId).zip  -ac "${FORTIFY_AC_KEY}" "${FORTIFY_AC_SECRET}" -rid ${rid} -purl "${purl}" -aurl "${aurl}" -tenantCode ${tenantCode} -technologyStackId ${technologyStackId} -entitlementPreferenceType 2 -auditPreferenceId "Automated" -assessmentTypeId ${assessmentTypeId} -languageLevelId ${languageLevelId} -runOpenSourceScan
+          sleep 300
+          echo "---FodUpload Scanning End------" 
+        displayName: Upload to Fortify for Scan
+        env:
+          ms-name: $(ms-name)
+          FORTIFY_AC_KEY: $(FORTIFY_AC_KEY)
+          FORTIFY_AC_SECRET: $(FORTIFY_AC_SECRET)
+          rid: $(rid)
+          purl: $(purl)
+          aurl: $(aurl)
+          tenantCode: $(tenantCode)
+          technologyStackId: $(technologyStackId)
+          entitlementPreferenceType: $(entitlementPreferenceType)
+          assessmentTypeId: $(assessmentTypeId)
+          languageLevelId: $(languageLevelId)
+
+      - checkout: template-repo
+        displayName: 'Checkout template Repository'
+
+      - task: AzureKeyVault@2
+        inputs:
+          azureSubscription: 'mi_uw1miindo001p'
+          KeyVaultName: 'uw1kvindo001p'
+          SecretsFilter: '*'
+          RunAsPreJob: false
+        displayName: 'DEVOPS Azure Key Vault Retrieval'
+
+      - script: |
+          export PATH=/ado_nfs/packages/security-fortify:$PATH
+          export JAVA_HOME=/ado_nfs/packages/jdks/jdk-21
+          export PATH=$JAVA_HOME/bin:$PATH
+          
+          chmod +x $(Build.Repository.LocalPath)/ado_templates_and_scripts/scripts/fortify_results.sh
+           
+          $(Build.Repository.LocalPath)/ado_templates_and_scripts/scripts/fortify_results.sh ${FORTIFY_AC_KEY} ${FORTIFY_AC_SECRET} ${rid} ${aurl} ${staticBaselineCritical} ${staticBaselineHigh} ${staticBaselineLow} ${staticBaselineMedium} ${debrickedBaselineCritical} ${debrickedBaselineHigh} ${debrickedBaselineLow} ${debrickedBaselineMedium}
+          
+        displayName: 'Retrieve Fortify Scan Results'
+        env:
+          FORTIFY_AC_KEY: $(FORTIFY_AC_KEY)
+          FORTIFY_AC_SECRET: $(FORTIFY_AC_SECRET)
+          rid: $(rid)
+          aurl: $(aurl)
+          staticBaselineCritical: $(fortify-myarrow-microservice-static-baseline-critical)
+          staticBaselineHigh: $(fortify-myarrow-microservice-static-baseline-high)
+          staticBaselineLow: $(fortify-myarrow-microservice-static-baseline-low)
+          staticBaselineMedium: $(fortify-myarrow-microservice-static-baseline-medium)
+          debrickedBaselineCritical: $(fortify-myarrow-microservice-debricked-baseline-critical)
+          debrickedBaselineHigh: $(fortify-myarrow-microservice-debricked-baseline-high)
+          debrickedBaselineLow: $(fortify-myarrow-microservice-debricked-baseline-low)
+          debrickedBaselineMedium: $(fortify-myarrow-microservice-debricked-baseline-medium)
+  
+      - task: PublishBuildArtifacts@1
+        displayName: 'Archive Fortify Report'
+        inputs:
+          pathtoPublish: 'fortify_report.html'
+          artifactName: 'FortifyReport'

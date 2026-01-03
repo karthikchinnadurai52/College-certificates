@@ -1,0 +1,56 @@
+parameters:
+  - name: lowerEnv
+    type: string
+  - name: currEnv
+    type: string
+  - name: msRepoName
+    type: string
+
+steps:
+  - task: Bash@3
+    displayName: "Login to ACR & Pull Images"
+    inputs:
+      targetType: 'inline'
+      script: |
+        pwd
+        # Extract tags from $(lowerEnv) and $(currEnv) value files
+        lowerEnv_TAG=$(grep 'tag:' charts/services-values/$(lowerEnv)/$(msRepoName).yaml |  awk '{print $2}'|tr -d "'")
+        currEnv_TAG=$(grep 'tag:' charts/services-values/$(currEnv)/$(msRepoName).yaml | awk '{print $2}'|tr -d "'")
+ 
+        # Debugging: Print the tags
+        echo "lowerEnv_TAG : $lowerEnv_TAG"
+        echo "currEnv_TAG : $currEnv_TAG"
+        #lowerEnv_TAG=$(echo "$lowerEnv_TAG" | sed 's/^"\(.*\)"$/\1/')
+        #currEnv_TAG=$(echo "$currEnv_TAG" | sed 's/^"\(.*\)"$/\1/')
+ 
+        # Modify lowerEnv_TAG "$(lowerEnv)" with "$(currEnv)"
+        Imagetag=$(echo "$lowerEnv_TAG" | sed 's/^$(lowerEnv)/$(currEnv)/')
+        # Define variables
+        ACR_NAME=$(ACR_NAME)
+        ACR_USERNAME=$(ACR_USERNAME)
+        ACR_PASSWORD=$(ACR_PASSWORD)
+        ACR_REPO_ENDPOINT="${ACR_NAME}.azurecr.io"
+ 
+        # Authenticate Docker with ACR
+        echo "Logging into Azure Container Registry..."
+        echo "$ACR_PASSWORD" | docker login $ACR_REPO_ENDPOINT -u "$ACR_USERNAME" --password-stdin
+ 
+          docker pull $ACR_REPO_ENDPOINT/arrowdigitalgroup/$(msRepoName):$lowerEnv_TAG
+          docker tag $ACR_REPO_ENDPOINT/arrowdigitalgroup/$(msRepoName):$lowerEnv_TAG $ACR_REPO_ENDPOINT/arrowdigitalgroup/$(msRepoName):$Imagetag
+          docker images
+          docker push $ACR_REPO_ENDPOINT/arrowdigitalgroup/$(msRepoName):$Imagetag
+          
+          docker rmi $ACR_REPO_ENDPOINT/arrowdigitalgroup/$(msRepoName):$Imagetag
+          docker rmi $ACR_REPO_ENDPOINT/arrowdigitalgroup/$(msRepoName):$lowerEnv_TAG
+          docker images
+          
+        echo "All images pulled successfully!" 
+        
+        echo "Imagetag : $Imagetag"
+        cd $(Build.SourcesDirectory)/$(helmRepoName)/  
+        
+        sed -i "s|\(tag:\s*\)'.*'|\1'$Imagetag'|" charts/services-values/$(currEnv)/$(msRepoName).yaml
+        
+        
+        cat charts/services-values/$(currEnv)/$(msRepoName).yaml
+      displayName: ""        

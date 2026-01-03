@@ -1,0 +1,26 @@
+stages:
+  - stage: RetrieveWizScanResults
+    dependsOn: WizScanning
+    displayName: 'Retrieve wiz Scan Results'
+    jobs:
+    - job: RetrieveWizScanResults
+      steps:
+      - script: |
+           echo "---------Varible------"
+           echo "$(Pipeline.Workspace)/WIZ_SCAN_OUTPUT.txt"
+           echo "-------Varible----------"
+           chmod +x ./ado/Script/wiz_results.sh 
+           
+           ./ado/Script/wiz_results.sh ${WIZ_SCAN} ${wizVulnerablePkgCRITICAL} ${wizVulnerablePkgHIGH} ${wizVulnerablePkgMEDIUM} ${wizVulnerablePkgLOW} ${wizVulnerabilitiesCRITICAL} ${wizVulnerabilitiesHIGH} ${wizVulnerabilitiesMEDIUM} ${wizVulnerabilitiesLOW} 
+          
+        displayName: 'Retrieve WIZ Scan Results'
+        env:          
+          WIZ_SCAN: ""
+          wizVulnerablePkgCRITICAL: $(wizVulnerablePkgCRITICAL)
+          wizVulnerablePkgHIGH: $(wizVulnerablePkgHIGH)
+          wizVulnerablePkgMEDIUM: $(wizVulnerablePkgMEDIUM)
+          wizVulnerablePkgLOW: $(wizVulnerablePkgLOW)
+          wizVulnerabilitiesCRITICAL: $(wizVulnerabilitiesCRITICAL)
+          wizVulnerabilitiesHIGH: $(wizVulnerabilitiesHIGH)
+          wizVulnerabilitiesMEDIUM: $(wizVulnerabilitiesMEDIUM)
+          wizVulnerabilitiesLOW: $(wizVulnerabilitiesLOW)

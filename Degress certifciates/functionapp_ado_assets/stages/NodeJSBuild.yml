@@ -1,0 +1,70 @@
+parameters:
+  - name: NODEJS_HOME
+    type: string
+    default: '/ado_nfs/packages/Node.js/node-v20.16.0-linux-x64'
+    
+stages:
+  - stage: BuildJob
+    jobs:
+    - job: BuildJob
+      workspace:
+        clean: all
+      steps:
+        - powershell: |
+            Write-Host "Cleaning BUILD_SOURCESDIRECTORY"
+            Remove-Item -Recurse -Force "$env:BUILD_SOURCESDIRECTORY\*"
+          displayName: 'Clean BUILD_SOURCESDIRECTORY'
+        - script: |
+            
+            echo "Cleaning artifact staging directory..."
+            rm -rf $(Build.ArtifactStagingDirectory)/*
+            pwd
+            ls -lrt
+          displayName: 'Clean Artifact Staging Directory'          
+      
+        - checkout: self
+          clean: true    
+         
+        - script: |
+            export NODEJS_HOME=${{ parameters.NODEJS_HOME }}
+            export PATH=$NODEJS_HOME/bin:$PATH
+            echo "node and npm version"
+            node -v
+            npm -v
+          displayName: 'Verify Node.js and npm versions'  
+
+        - template: ../../steps/securityShaiHulud.yml@template-repo
+        - script: |
+            export NODEJS_HOME=${{ parameters.NODEJS_HOME }}
+            export PATH=$NODEJS_HOME/bin:$PATH
+            npm install
+          displayName: 'Install Dependencies'
+
+        - template: ../../steps/securityShaiHulud.yml@template-repo
+  
+        - task: ArchiveFiles@2
+          displayName: 'Create zip archive of target directory'
+          inputs:
+            rootFolderOrFile: '$(publishDir)'
+            includeRootFolder: false
+            archiveType: 'zip'
+            archiveFile: '$(publishzip)'
+            replaceExistingArchive: true
+          
+        - publish: $(publishzip)
+          artifact: $(artifactName)
+   
+        - script: |
+              # Exit on any error
+              # set -e
+              echo "PublishDir ArtifactStagingDirectory"
+              ls -lrt '$(Build.ArtifactStagingDirectory)/'
+              echo "---------"
+              export PATH=/ado_nfs/packages/security-wiz:$PATH
+              wizcli auth --id $(WIZ_CLIENT_ID) --secret $(WIZ_CLIENT_SECRET)
+              echo "---------"
+              wizcli dir scan --path '$(Build.ArtifactStagingDirectory)/' --file-hashes-scan --policy $(WIZ_POLICY) --policy $(WIZ_POLICY1)
+          displayName: 'WIZ Scanning'
+          continueOnError: true
+
+

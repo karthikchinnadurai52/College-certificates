@@ -1,0 +1,20 @@
+parameters:
+  - name: Env
+    type: string
+    default: ''
+
+variables:
+  poolName: 'global_components_lin'
+  pipelineID: '433'
+  pythonVersion: '3.10'
+  pythonpath: 'python3.10'
+  msRepoName: 'arrowecommerce/dbricks_ads_gc_api_zin'
+  devServiceConnection: 'gc-datascience-dev-mi'  ## Change to correct service connection for dev
+  prodServiceConnection: 'gc-datascience-prod-mi'  ## Change to correct service connection for prod
+  artifactPath: '$(Build.ArtifactStagingDirectory)/Python-$(Build.BuildId).zip'
+  approversGroup: "Data Science Prod Approver"
+  environment: ${{ parameters.Env }}
+  ${{ if eq(parameters.Env, 'Dev')}}:
+      functionApp: "datascience-zin-func1-dev"
+  ${{ if eq(parameters.Env, 'Prod')}}:
+      functionApp: "datascience-zin-func1-prod"

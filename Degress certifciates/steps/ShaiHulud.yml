@@ -1,0 +1,11 @@
+parameters:
+  - name: NODEJS_HOME
+    type: string
+    default: '/ado_nfs/packages/Node.js/node-v20.16.0-linux-x64'  
+    
+steps:
+  - task: PowerShell@2
+    displayName: 'Run Shai-Hulud Detector1'
+    inputs:
+      filePath: '../shared_utility_scripts/shaiHuludDetector.ps1'
+      arguments: '-nodePath "${{ parameters.NODEJS_HOME }}"'

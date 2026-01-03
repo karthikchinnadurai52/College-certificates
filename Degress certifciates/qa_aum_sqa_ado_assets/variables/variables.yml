@@ -1,0 +1,20 @@
+variables:
+  - name: currentPool
+
+    value: 'test_automation_pool_win'
+  
+  - name: testPlatformVersion
+
+    value: '16.0.0'
+
+  - name: restoreSolution
+
+    value: '**\ArrowTestAutomation.sln'
+
+  - name: adoTemplatesBaseFolder
+
+    value: 'ado_templates_and_scripts/qa_aum_sqa_ado_assets'
+
+  - name: automationRepoName
+
+    value: 'qa-aum-sqa'

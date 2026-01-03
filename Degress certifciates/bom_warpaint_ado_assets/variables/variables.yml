@@ -1,0 +1,128 @@
+variables:
+  - name: currentPool
+
+    value: 'digital_exf_core_win'
+
+  - name: adoWinSvcUser
+
+    value: 'ARWCLOUD\ado_win_svc'
+
+  - name: currentAgent
+
+    value: 'warpaintAgent'
+
+  - name: teamsWorkflowUrl
+
+    value: 'https://default0beb0c359cbb4feb99e5589e415c79.44.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/ffbbe1c6718f4ef39b5ea3ebed772f78/triggers/manual/paths/invoke?api-version=1&sp=%2Ftriggers%2Fmanual%2Frun&sv=1.0&sig=ER8QvOlLbbP5IL96rrp3usdvGM3ys3XfTcy8SEjImuc'
+
+  - name: organization
+
+    value: 'arwdevops'
+
+  - name: baseWebFolder
+
+    value: 'ADO'
+
+  - name: apiVersion
+
+    value: '6.0'
+
+  - name: appName
+
+    value: 'warpaint'
+
+  - name: app
+
+    value: 'warpaint'
+
+  - name: nodePath
+
+    value: 'E:\nodejs\node-v16_17_1'
+
+  - name: yarnPath
+
+    value: 'E:\yarn\bin'
+    
+  - name: npmRegistry
+
+    value: 'https://pkgs.dev.azure.com/arwdevops/digital/_packaging/npm-feed/npm/registry/'
+
+  - name: scanCentralPath
+
+    value: 'E:\Fortify_ScanCentral_Client_Latest_x64\bin\'
+
+  - name: javaHome
+
+    value: 'C:\Program Files\OpenLogic\jdk-21.0.5.11-hotspot\'
+
+  - name: scanZipDir
+
+    value: 'E:\$appName\'
+
+  - name: fortifySkipApproversList
+
+    value: 'Storefront_Developer_Admin, Storefront_Developer, Digital_ADO_Deployment_Team'
+
+  - name: fortifySkipNotificationList
+
+    value: 'SkippedSecurityScans-Alert@arrow.com'
+
+
+  ### Fortify variables ###
+  - name: auditPreferenceId
+
+    value: 'Automated'
+
+  - name: aurl
+
+    value: 'https://api.ams.fortify.com/'
+
+  - name: entitlementPreferenceType
+
+    value: '2'
+
+  - name: fortifyJarLocation
+
+    value: 'E:\FortifyUploader\FodUpload.jar'
+
+  - name: languageLevelId
+
+    value: '30'
+
+  - name: purl
+
+    value: 'https://ams.fortify.com/'
+
+  - name: releaseID
+
+    value: '1187585'
+
+  - name: technologyStackId
+
+    value: '16'
+
+  - name: tenantCode
+
+    value: 'arrow'
+
+  - name: assessmentTypeID
+
+    value: '274'
+
+
+  ### Semantic versioning variables ### 
+  - name: BuildYear
+
+    value: $[format('{0:yyyy}', pipeline.startTime)]
+
+  - name: BuildMonth
+
+    value: $[format('{0:MM}', pipeline.startTime)]
+
+  - name: BuildDay
+
+    value: $[format('{0:dd}', pipeline.startTime)]
+    
+  - name: BuildNumber
+
+    value: $(Build.BuildId)

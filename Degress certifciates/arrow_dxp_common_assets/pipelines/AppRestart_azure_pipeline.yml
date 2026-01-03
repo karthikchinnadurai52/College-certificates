@@ -1,0 +1,99 @@
+# Docker
+# Build a Docker image
+## https://docs.microsoft.com/azure/devops/pipelines/languages/docker
+
+trigger: none 
+#- main
+pr: none
+
+pool:
+  name: $(poolName)
+  #vmImage: 'ubuntu-latest'
+
+parameters:
+- name: environment
+  displayName: Environment Name
+  type: string
+  default: 'dev'
+  values:
+  - dev
+  - qa
+  - uat
+
+- name: Product
+  displayName: Product Name
+  type: string
+  default: 'myarrow'
+  values:
+  - myarrow
+  - dxp
+
+  
+- name: Service
+  displayName: Micro Service Name
+  type: string
+  default: 'ms-search-service'
+
+
+variables:
+  - group: restart-app-${{ parameters.environment }}
+  - name: msServiceName
+    value: ${{ parameters.Service }}
+  - name: namespace
+    value: '${{ parameters.Product }}-${{ parameters.environment }}'
+      
+stages:
+
+  - stage: ManualIntervention
+    displayName: "Restarting ${{ parameters.Service }} in Env ${{ parameters.environment }}."
+    jobs:
+    - job: Manual_Intervention
+      timeoutInMinutes: 10
+      pool: server
+      steps:          
+        - task: ManualValidation@1
+          inputs:
+            notifyUsers: 'Digital_Commerce_Approvers'
+            instructions: "Please Approve the Restart for MS: ${{ parameters.Service }} for Env ${{ parameters.environment }} "
+            approvers: 'Digital_Commerce_Approvers'
+            allowApproversToApproveTheirOwnRuns: true
+          condition: eq('${{ parameters.environment }}', 'qa')
+          
+
+    -  job: RestartAppServiceAndVerify
+       dependsOn: Manual_Intervention
+       condition: or(succeeded(), eq(dependencies.Manual_Intervention.result, 'skipped'))
+       steps:       
+        - script: |
+            echo "MicroService=${{ parameters.Service }} and environment: ${{ parameters.environment }}"
+            echo "##vso[build.addbuildtag]Env=${{ parameters.environment }}, MicroService=${{ parameters.Service }}"
+                   
+          displayName: 'Selected Inventory and Set Tag' 
+        # Rollout Restart
+        - task: AzureCLI@2
+          displayName: "${{ parameters.Service }} Rollout Restart"
+          inputs:
+            azureSubscription: '$(azureSubscription)'
+            scriptType: bash
+            scriptLocation: inlineScript
+            inlineScript: |
+              set -e
+              az aks command invoke --resource-group $(azureResourceGroup) --name $(kubernetesCluster) --command "kubectl rollout restart deployment/$(msServiceName) -n $(namespace)"           
+        
+        # Wait for few seconds (optional delay for restart propagation)
+        - script: |
+            echo "Waiting for 30 seconds before checking rollout status..."
+            sleep 30
+          displayName: Wait 30 seconds for propagation
+        
+        # Verify Rollout Status
+        - task: Kubernetes@1
+          displayName: Verify Rollout Status
+          inputs:
+            connectionType: 'Azure Resource Manager'
+            azureSubscriptionEndpoint: '$(azureSubscription)'
+            azureResourceGroup: '$(azureResourceGroup)'
+            kubernetesCluster: '$(kubernetesCluster)'
+            namespace: '$(namespace)'
+            command: 'rollout'
+            arguments: 'status deployment/$(msServiceName)'

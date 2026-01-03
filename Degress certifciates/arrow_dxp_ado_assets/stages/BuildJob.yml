@@ -1,0 +1,121 @@
+parameters:
+  - name: JAVA_HOME
+    type: string
+    default: '/ado_nfs/packages/jdks/jdk-21'
+  - name: M2_HOME
+    type: string
+    default: '/ado_nfs/packages/apache-maven-3.9.6'
+  - name: ARTIFACT_JAR_NAME
+    type: string
+    default: '$(ms-repo-name)*.jar'
+  - name: BUILD_DIRECTORY
+    type: string
+    default: '$(Build.SourcesDirectory)'
+  - name: ARTIFACT_JAR_PATH
+    type: string
+    default: ''
+  - name: NODEJS_HOME
+    type: string
+    default: '/ado_nfs/packages/Node.js/node-v20.16.0-linux-x64'
+    
+stages:
+  - stage: BuildJob
+    jobs:
+    - job: BuildJob
+      workspace:
+        clean: all
+      steps:
+      - powershell: |
+          Write-Host "Cleaning BUILD_SOURCESDIRECTORY"
+          Remove-Item -Recurse -Force "$env:BUILD_SOURCESDIRECTORY\*"
+        displayName: 'Clean BUILD_SOURCESDIRECTORY'
+      - script: |
+          
+          echo "Cleaning artifact staging directory..."
+          rm -rf $(Build.ArtifactStagingDirectory)/*
+          pwd
+          ls -lrt
+        displayName: 'Clean Artifact Staging Directory'    
+        
+      - checkout: self
+        clean: true
+        fetchDepth: 1
+        lfs: false
+        persistCredentials: true
+        displayName: 'Checkout Repo Code'
+
+      - template: ../../steps/securityShaiHulud.yml@template-repo
+        
+      - script: |         
+          pwd
+          export NODEJS_HOME=/ado_nfs/packages/Node.js/node-v20.16.0-linux-x64
+          export PATH=$NODEJS_HOME/bin:$PATH
+          echo "Node and npm Version "
+    
+          echo "//pkgs.dev.azure.com/arwdevops/digital/_packaging/npm-feed/npm/registry/:_authToken=$(System.AccessToken)" > ui.frontend/.npmrc
+          ls -lrta ui.frontend/
+
+        displayName: 'NPM Artifact Setting' 
+          
+      - script: |
+          # Set Java home and add it to PATH
+          export JAVA_HOME=${{ parameters.JAVA_HOME }}
+          export PATH=$JAVA_HOME/bin:$PATH
+          # Set Maven home and add it to PATH
+          export M2_HOME=${{ parameters.M2_HOME}}
+          export PATH=$M2_HOME/bin:$PATH
+          # Verify installation
+          echo "----------------Java Version--------------"
+          java -version
+          echo "---------------Maven Version---------------"
+          mvn -version
+          
+          echo "---------------Maven install running--------------"
+
+          mvn clean install dependency:tree -DoutputFile=maven.debricked.lock -DoutputType=tgf -f ${{ parameters.BUILD_DIRECTORY }}
+          
+          
+        displayName: 'Build with Generate Maven Dependency and Debricked'
+               
+      
+      - script: |
+          echo "---------------Copying JAR files from all app target folders---------------"
+          for dir in $(find $(Build.SourcesDirectory) -type f -name 'maven.debricked.lock'); do
+            app_dir=$(dirname $dir)
+            echo "Copying JARs from $app_dir"
+            mkdir -p $(Build.ArtifactStagingDirectory)/$(basename $app_dir)
+            #cp $app_dir/target/*.* $(Build.ArtifactStagingDirectory)/$(basename $app_dir)/
+            cp $app_dir/maven.debricked.lock $(Build.ArtifactStagingDirectory)/$(basename $app_dir)/
+          done
+        displayName: 'Copy JAR and TAR files to merged directory'
+
+      - script: |
+          echo "--------remove npmrc file--------"
+
+          pwd
+          ls -lrta ui.frontend/.npmrc
+          rm -rf ui.frontend/.npmrc
+          ls -lrt
+
+        displayName: 'Remove npmrc file'
+        condition: succeededOrFailed()
+
+      - template: ../../steps/securityShaiHulud.yml@template-repo
+      
+      - script: |
+          echo "Contents of Build.ArtifactStagingDirectory after copy:"
+          ls -lrt '$(Build.ArtifactStagingDirectory)'
+
+        displayName: 'Debug: List Build Artifact Directory'
+      
+      - publish: $(Build.ArtifactStagingDirectory)
+        artifact: $(ms-repo-name)
+
+#      - task: PowerShell@2
+#        displayName: 'Run Shai-Hulud Detector'
+#        inputs:
+#          filePath: 'ado_templates_and_scripts/shared_utility_scripts/shaiHuludDetector.ps1'
+#          arguments: '-nodePath "${{ parameters.NODEJS_HOME }}"'
+
+        env:
+          ms-repo-name: $(ms-repo-name)

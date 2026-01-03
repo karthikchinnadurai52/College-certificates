@@ -1,0 +1,96 @@
+parameters:
+  - name: WIZ_POLICY
+    type: string
+    default: 'Arrow_Vuln_Policy'
+  - name: WIZ_POLICY_2
+    type: string
+    default: 'Malware-policy'
+
+
+stages:
+  - stage: WizScanning
+    dependsOn: BuildMicroservice
+    jobs:
+    - job: WizScanning
+      steps:
+      - download: current
+        artifact: $(ms-repo-name)
+        displayName: 'Download Build Artifact'
+      - script: |
+          # Exit on any error
+          set -e
+          echo "Build ArtifactStagingDirectory"
+          ls -lrt '$(Pipeline.Workspace)/$(ms-repo-name)/'
+          echo "---------"
+  
+          export PATH=/ado_nfs/packages/security-wiz-0.103.0:$PATH
+          wizcli auth --id $(WIZ_CLIENT_ID) --secret $(WIZ_CLIENT_SECRET)
+          echo "---------"
+          pwd
+          ls -lrt
+          WIZ_SCAN_OUTPUT=$(wizcli dir scan --file-hashes-scan --path $(Pipeline.Workspace)/$(ms-repo-name)/ --policy ${{ parameters.WIZ_POLICY }} --policy ${{ parameters.WIZ_POLICY_2 }})  ## for this we are not using the var WIZ_POLICY from var-group (library) instead we use it from parameters
+          echo "--------------- wizcli exit code for troubleshooting is $?  -----------------------------"
+          
+          # scan1_scanType=$(echo "$WIZ_SCAN_OUTPUT" | grep 'Vulnerable packages:' -A 1 | grep 'Vulnerable' | awk '{print $1}' | tr -d ':')
+          
+          # VulnerablePkgCRITICAL=$(echo "$WIZ_SCAN_OUTPUT" | grep 'Vulnerable packages:' -A 1 | grep 'CRITICAL:' | awk '{print $4}' | tr -d ',')
+          # VulnerablePkgHIGH=$(echo "$WIZ_SCAN_OUTPUT" | grep 'Vulnerable packages:' -A 1 | grep 'HIGH:' | awk '{print $6}' | tr -d ',')
+          # VulnerablePkgMEDIUM=$(echo "$WIZ_SCAN_OUTPUT" | grep 'Vulnerable packages:' -A 1 | grep 'MEDIUM:' | awk '{print $8}' | tr -d ',')
+          # VulnerablePkgLOW=$(echo "$WIZ_SCAN_OUTPUT" | grep 'Vulnerable packages:' -A 1 | grep 'LOW:' | awk '{print $10}' | tr -d ',')
+          # VulnerablePkgINFORMATIONAL=$(echo "$WIZ_SCAN_OUTPUT" | grep 'Vulnerable packages:' -A 1 | grep 'INFORMATIONAL:' | awk '{print $12}' | tr -d ',')
+
+          # scan2_scanType=$(echo "$WIZ_SCAN_OUTPUT" | grep 'Vulnerabilities:' -A 1 | grep 'Vulnerabilities' | awk '{print $1}' | tr -d ':')
+
+          # VulnerabilitiesCRITICAL=$(echo "$WIZ_SCAN_OUTPUT" | grep 'Vulnerabilities:' -A 1 | grep 'CRITICAL:'  | awk '{print $3}' | tr -d ',')
+          # VulnerabilitiesHIGH=$(echo "$WIZ_SCAN_OUTPUT" | grep 'Vulnerabilities:' -A 1 | grep 'HIGH:' | awk '{print $5}' | tr -d ',')
+          # VulnerabilitiesMEDIUM=$(echo "$WIZ_SCAN_OUTPUT" | grep 'Vulnerabilities:' -A 1 | grep 'MEDIUM:' | awk '{print $7}' | tr -d ',')
+          # VulnerabilitiesLOW=$(echo "$WIZ_SCAN_OUTPUT" | grep 'Vulnerabilities:' -A 1 | grep 'LOW:' | awk '{print $9}' | tr -d ',')
+          # VulnerabilitiesINFORMATIONAL=$(echo "$WIZ_SCAN_OUTPUT" | grep 'Vulnerabilities:' -A 1 | grep 'INFORMATIONAL:' | awk '{print $11}' | tr -d ',')
+   
+          # echo "Vulnerable Packages - CRITICAL: $VulnerablePkgCRITICAL, HIGH: $VulnerablePkgHIGH, MEDIUM: $VulnerablePkgMEDIUM, LOW: $VulnerablePkgLOW, INFORMATIONAL: $VulnerablePkgINFORMATIONAL"
+          # echo "Vulnerabilities - CRITICAL: $VulnerabilitiesCRITICAL, HIGH: $VulnerabilitiesHIGH, MEDIUM: $VulnerabilitiesMEDIUM, LOW: $VulnerabilitiesLOW, INFORMATIONAL: $VulnerabilitiesINFORMATIONAL"
+
+          echo "$WIZ_SCAN_OUTPUT"
+
+          # echo "######## Start Wiz Security scanning for VulnerablePkg ########"
+          # # Check if scan1 is Vulnerable
+          # if [ "${scan1_scanType}" == "Vulnerable" ]; then
+          #     if [ "${VulnerablePkgCRITICAL}" -le "$wizVulnerablePkgCRITICAL" ] && \
+          #        [ "${VulnerablePkgHIGH}" -le "$wizVulnerablePkgHIGH" ] && \
+          #        [ "${VulnerablePkgMEDIUM}" -le "$wizVulnerablePkgMEDIUM" ] && \
+          #        [ "${VulnerablePkgLOW}" -le "$wizVulnerablePkgLOW" ]; then
+          #         echo "Result: Wiz Vulnerable Pkg Security Scan Passed"
+          #     else
+          #         echo "Result: Wiz Vulnerable Pkg Security Scan FAILED"
+          #         echo "Exit code: 1 - Please check WIZ Portal"
+          #         exit 1
+          #     fi
+          # fi
+
+          # echo "######## Start Wiz Security scanning for Vulnerabilities ########"
+          # # Check if scan2 is Vulnerabilities
+          # if [ "${scan2_scanType}" == "Vulnerabilities" ]; then
+          #     if [ "${VulnerabilitiesCRITICAL}" -le "$wizVulnerabilitiesCRITICAL" ] && \
+          #        [ "${VulnerabilitiesHIGH}" -le "$wizVulnerabilitiesHIGH" ] && \
+          #        [ "${VulnerabilitiesMEDIUM}" -le "$wizVulnerabilitiesMEDIUM" ] && \
+          #        [ "${VulnerabilitiesLOW}" -le "$wizVulnerabilitiesLOW" ]; then
+          #         echo "Result: WIZ Vulnerabilities Security Scan Passed"
+          #     else
+          #         echo "Result: WIZ Vulnerabilities Security Scan FAILED"
+          #         echo "Exit code: 1 - Please check WIZ Portal"
+          #         exit 1
+          #     fi
+          # fi
+  
+        displayName: 'Run Wiz Scan and Result'
+
+        env:
+          ms-repo-name: $(ms-repo-name)
+          wizVulnerablePkgCRITICAL: $(wizVulnerablePkgCRITICAL)
+          wizVulnerablePkgHIGH: $(wizVulnerablePkgHIGH)
+          wizVulnerablePkgMEDIUM: $(wizVulnerablePkgMEDIUM)
+          wizVulnerablePkgLOW: $(wizVulnerablePkgLOW)
+          wizVulnerabilitiesCRITICAL: $(wizVulnerabilitiesCRITICAL)
+          wizVulnerabilitiesHIGH: $(wizVulnerabilitiesHIGH)
+          wizVulnerabilitiesMEDIUM: $(wizVulnerabilitiesMEDIUM)
+          wizVulnerabilitiesLOW: $(wizVulnerabilitiesLOW)

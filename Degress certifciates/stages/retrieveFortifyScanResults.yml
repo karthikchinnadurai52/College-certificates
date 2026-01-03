@@ -1,0 +1,40 @@
+stages:
+  - stage: RetrieveFortifyScanResults
+    displayName: 'Retrieve Fortify Scan Results'
+    dependsOn: 
+    - FortifyScanning     
+    jobs:
+    - job: FortifyScanResults
+      steps:
+      - checkout: template-repo
+        displayName: 'Checkout Self Repository'
+      - script: |
+          export PATH=/ado_nfs/packages/security-fortify:$PATH
+          export JAVA_HOME=/ado_nfs/packages/jdks/jdk-21
+          export PATH=$JAVA_HOME/bin:$PATH
+          
+          chmod +x $(Build.Repository.LocalPath)/scripts/fortify_results.sh
+           
+          $(Build.Repository.LocalPath)/scripts/fortify_results.sh ${FORTIFY_AC_KEY} ${FORTIFY_AC_SECRET} ${rid} ${aurl} ${staticBaselineCritical} ${staticBaselineHigh} ${staticBaselineLow} ${staticBaselineMedium} ${debrickedBaselineCritical} ${debrickedBaselineHigh} ${debrickedBaselineLow} ${debrickedBaselineMedium}
+          
+        displayName: 'Retrieve Fortify Scan Results'
+        env:
+          FORTIFY_AC_KEY: $(FORTIFY_AC_KEY)
+          FORTIFY_AC_SECRET: $(FORTIFY_AC_SECRET)
+          rid: $(rid)
+          aurl: $(aurl)
+          staticBaselineCritical: $(staticBaselineCritical)
+          staticBaselineHigh: $(staticBaselineHigh)
+          staticBaselineLow: $(staticBaselineLow)
+          staticBaselineMedium: $(staticBaselineMedium)
+          debrickedBaselineCritical: $(debrickedBaselineCritical)
+          debrickedBaselineHigh: $(debrickedBaselineHigh)
+          debrickedBaselineLow: $(debrickedBaselineLow)
+          debrickedBaselineMedium: $(debrickedBaselineMedium)
+  
+      - task: PublishBuildArtifacts@1
+        displayName: 'Archive Fortify Report'
+        condition: succeededOrFailed()
+        inputs:
+          pathtoPublish: 'fortify_report.html'
+          artifactName: 'FortifyReport'

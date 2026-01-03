@@ -1,0 +1,104 @@
+stages:
+  - stage: HelmChart
+    displayName: Helm chart
+    jobs:  
+    - job: CreatehelmchartAndDeploy
+      steps:
+        - checkout: k8s-config
+          clean: true
+        - task: HelmInstaller@1
+          inputs:
+            helmVersionToInstall: '3.16.0'
+        - task: KubectlInstaller@0
+          inputs:
+            kubectlVersion: 'latest'
+
+        - download: current
+          artifact: variables
+
+        - bash: |
+              TAG=$(cat $(Pipeline.Workspace)/variables/$(Build.BuildNumber))
+              echo "##vso[task.setvariable variable=TAG]$TAG"
+              echo $TAG
+
+        - script: |
+            ls -lrt
+            echo $TAG
+            pwd
+            sed -i "s/\(tag: *\).*/\1\'$TAG\'/" charts/services-values/$(config)/$(ms-name).yaml
+            cat charts/services-values/$(config)/$(ms-name).yaml | grep -w tag
+          displayName: "Changing ImageTag"
+          
+        
+        - task: HelmDeploy@1
+          inputs:
+            connectionType: 'Azure Resource Manager'
+            azureSubscription: 'AKS-cluster'
+            azureResourceGroup: $(AzureResourceGroup)
+            kubernetesCluster: $(KubernetesCluster)
+            namespace: $(BomNamespace1)
+            command: 'upgrade'
+            chartType: 'FilePath'
+            chartPath: '$(Build.SourcesDirectory)/charts/backend/'
+            chartVersion: '0.1.0'
+            releaseName: '$(ms-name)'
+            valueFile: '$(Build.SourcesDirectory)/charts/services-values/$(config)/$(ms-name).yaml'
+            arguments: '--timeout=600s'
+
+        - task: HelmDeploy@1
+          inputs:
+            connectionType: 'Azure Resource Manager'
+            azureSubscription: 'AKS-cluster'
+            azureResourceGroup: $(AzureResourceGroup)
+            kubernetesCluster: $(KubernetesCluster)
+            namespace: $(BomNamespace2)
+            command: 'upgrade'
+            chartType: 'FilePath'
+            chartPath: '$(Build.SourcesDirectory)/charts/backend/'
+            chartVersion: '0.1.0'
+            releaseName: '$(ms-name)'
+            valueFile: '$(Build.SourcesDirectory)/charts/services-values/$(config)/$(ms-name).yaml'
+            arguments: '--timeout=600s'
+
+        - script: |
+            git stash
+            pwd
+            ls -lrt
+            git config --global --unset-all user.name
+            git config --global --unset-all user.email
+            git remote -v
+            git config --global user.email "svc_arrow_teamcity@arrow.com"
+            git config --global user.name "Arrow_Digital_CICD"
+            git remote set-url origin https://$(BB_USERNAME):$(BB_TOKEN)@bitbucket.org/arrowecommerce/$(helm-repo-name)
+            git branch
+            echo "-------------"
+            git fetch origin
+            git checkout -f $(echo master | sed 's|refs/heads/||')
+            git pull origin master --rebase
+            git branch
+            echo "-------------"
+            git checkout -b $(TAG)
+            git branch
+            echo "-------------"
+            echo $TAG
+            ls -lrt
+            cat charts/services-values/$(config)/$(ms-name).yaml | grep -w tag
+            sed -i "s/\(tag: *\).*/\1\'$TAG\'/" charts/services-values/$(config)/$(ms-name).yaml
+             # Commit and push the changes
+            git add charts/services-values/$(config)/$(ms-name).yaml
+            echo "-------------"
+            git commit -m "[ADO] Updating '$(config)' for '$(ms-name)'"
+            echo "-------------"
+            git push origin $(TAG)
+            # Checkout master and merge the new branch
+            # Create and checkout the local master branch
+            git checkout -f master
+            git pull origin master 
+            #git pull --rebase origin master  || git pull origin master 
+            git merge --no-ff $(TAG)
+            git push origin master 
+            # Delete the feature branch locally
+            git branch -d $(TAG)
+            # Delete the feature branch on the remote
+            git push origin --delete $(TAG)
+          displayName: 'Push changes to repository'

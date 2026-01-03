@@ -1,0 +1,70 @@
+parameters:
+  - name: Env
+    type: string
+    default: ''
+  - name: Region
+    type: string
+    default: '' 
+    
+variables:
+
+  ms-repo-name: 'PythonBuildArtifact'
+###Fortify Variables   
+  rid: "1572617"
+  #rid: "1535086"
+
+##### Build variables
+
+  poolName: 'ecs_na_prod_arrowgpt'
+  #buildConfiguration: Release
+  SourcesDir: '$(Build.SourcesDirectory)/'
+  publishDir: '$(Build.ArtifactStagingDirectory)/Python'
+  publishzip: 'Python-$(Build.BuildNumber).zip'
+  pythonVersion: '3.10'
+  pythonpath: '/ado/packages/bin/python3.10'
+  
+##### Deployment variables
+  Env: ${{ parameters.Env }}
+  GenAIApprovalGroupPROD: 'GenAIApprovalGroupPROD'
+  organization: 'arwdevops'        # Azure DevOps Organization name
+  project: 'arrowgpt-genai'             # Azure DevOps Project name
+  pipelineId: 423           # ID of the pipeline to fetch the latest run
+#  yourServiceConnection: 'arrowgpt-genai-mi'
+  artifactName: 'PythonBuildArtifact'
+  artifactPath: '$(Pipeline.Workspace)/artifacts'
+  SelectedBuildVersion: '' # Default is empty, meaning "latest"
+  #resourceGroupName: 'rg-test-openai'
+  ${{ if and(eq(parameters.Region, 'NA'), eq(parameters.Env, 'dev')) }}:
+      functionApp: "oaidev-funcapp3"
+      yourServiceConnection: 'arrowgpt-genai-mi'
+      resourceGroupName: 'rg-dev-openai'
+      allowDeployment: "yes"
+  ${{ if and(eq(parameters.Region, 'NA'), eq(parameters.Env, 'test')) }}:
+      functionApp: "oaitest-funcapp3"
+      yourServiceConnection: 'arrowgpt-genai-mi'
+      allowDeployment: "yes"
+  ${{ if and(eq(parameters.Region, 'NA'), eq(parameters.Env, 'prod')) }}:
+      functionApp: "app-NA-prod"
+      yourServiceConnection: 'arrowgpt-genai-sp-prod'
+      allowDeployment: "yes"
+  ${{ if and(eq(parameters.Region, 'EU'), eq(parameters.Env, 'dev')) }}:
+      allowDeployment: "no"
+      yourServiceConnection: 'arrowgpt-genai-mi'
+  ${{ if and(eq(parameters.Region, 'EU'), eq(parameters.Env, 'test')) }}:
+      functionApp: "oaitest-eu-funcapp3"
+      yourServiceConnection: 'arrowgpt-genai-mi'
+      allowDeployment: "yes"
+  ${{ if and(eq(parameters.Region, 'EU'), eq(parameters.Env, 'prod')) }}:
+      functionApp: "app-EU-prod"
+      yourServiceConnection: 'arrowgpt-genai-sp-prod'
+      allowDeployment: "yes"
+  ${{ if and(eq(parameters.Region, 'APAC'), eq(parameters.Env, 'dev')) }}:
+      allowDeployment: "no"
+      yourServiceConnection: 'arrowgpt-genai-mi'
+  ${{ if and(eq(parameters.Region, 'APAC'), eq(parameters.Env, 'test')) }}:
+      allowDeployment: "no"
+      yourServiceConnection: 'arrowgpt-genai-mi'
+  ${{ if and(eq(parameters.Region, 'APAC'), eq(parameters.Env, 'prod')) }}:
+      functionApp: "app-APAC-prod"
+      yourServiceConnection: 'arrowgpt-genai-sp-prod'
+      allowDeployment: "yes"

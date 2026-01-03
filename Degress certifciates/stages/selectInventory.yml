@@ -1,0 +1,17 @@
+stages:
+  - stage: SelectedInventory
+    jobs:
+    - job: SelectedInventory
+    - deployment: ${{ parameters.environmentName }}_${{ parameters.Flow }}
+      environment: $(ms-repo-name)
+      strategy:
+        runOnce:
+          deploy:
+            steps:
+              - script: |
+                  echo "Profile: $(Profile) |MS-repo-name: $(ms-repo-name)| Branch: $(Branch) | Flow: $(Flow)"
+                  echo "##vso[build.addbuildtag]Env=$(Profile)"
+                  echo "##vso[build.addbuildtag]Branch=$(Branch)"
+                  echo "##vso[build.addbuildtag]Flow=$(Flow)"
+                           
+                displayName: 'Selected Inventory and Set Tag'

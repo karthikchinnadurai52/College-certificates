@@ -1,0 +1,112 @@
+parameters:
+  - name: JAVA_HOME
+    type: string
+    default: '/ado_nfs/packages/jdks/jdk-17.0.2'
+  - name: GRADLE_HOME
+    type: string
+    default: '/ado_nfs/packages/gradle-8.11.1'
+  - name: ARTIFACT_JAR_NAME
+    type: string
+    default: '$(ms-repo)*.jar'
+  - name: BUILD_DIRECTORY
+    type: string
+    default: '$(Build.SourcesDirectory)'
+  - name: ARTIFACT_JAR_PATH
+    type: string
+    default: ''
+    
+stages:
+  - stage: BuildFortifyArtifacts
+    jobs:
+    - job: BuildFortifyArtifacts
+      workspace:
+        clean: all
+      steps:
+      - powershell: |
+          Write-Host "Cleaning Build Directory"
+          Remove-Item -Recurse -Force "$env:BUILD_SOURCESDIRECTORY\*"
+        displayName: 'Clean BUILD_SOURCESDIRECTORY'
+      - script: |
+          
+          echo "Cleaning artifact staging directory..."
+          rm -rf $(Build.ArtifactStagingDirectory)/*
+          pwd
+          ls -lrt
+        displayName: 'Clean Artifact Staging Directory'         
+      - checkout: ms-repo
+        clean: true
+        fetchDepth: 1
+        lfs: false
+        persistCredentials: true
+        displayName: 'Checkout Code'
+      - script: |
+          # Set Java home and add it to PATH
+          export JAVA_HOME=${{ parameters.JAVA_HOME }}
+          export PATH=$JAVA_HOME/bin:$PATH
+          # Set GRADLE_HOME home and add it to PATH
+          export GRADLE_HOME=${{ parameters.GRADLE_HOME}}
+          export PATH=$GRADLE_HOME/bin:$PATH
+          # Verify installation
+          echo "----------------Java Version--------------"
+          java -version
+          echo "---------------gradle Version---------------"
+          gradle -version
+          echo "---------------Generate gradle Dependency Tree--------------"
+          ls -lrt
+          chmod +x gradlew
+          ls -lrt
+          ./gradlew dependencies> gradle.debricked.lock
+          #gradle dependencies > gradle.debricked.lock
+
+        displayName: 'Build with Debricked Generate Gradle Dependency'
+
+#      - script: |
+#          # Set Java home and add it to PATH
+#          export JAVA_HOME=${{ parameters.JAVA_HOME }}
+#          export PATH=$JAVA_HOME/bin:$PATH
+#          # Set GRADLE_HOME home and add it to PATH
+#          export GRADLE_HOME=${{ parameters.GRADLE_HOME}}
+#          export PATH=$GRADLE_HOME/bin:$PATH
+#          
+#          echo "---------------GRADLE_HOME install running--------------"
+#
+#          gradle build -p ${{ parameters.BUILD_DIRECTORY }}
+#          
+#        displayName: 'Build with Generate gradle Dependency'
+#        
+#      - script: |
+#          echo "Contents of target directory after gradle build:"
+#          ls -lrt '${{ parameters.BUILD_DIRECTORY }}/build/libs/'
+#        displayName: 'Debug: List Target Directory'
+#      
+#      - task: CopyFiles@2
+#        inputs:
+#          SourceFolder: '${{ parameters.BUILD_DIRECTORY }}/build/libs/'
+#          Contents: '${{ parameters.ARTIFACT_JAR_NAME }}'
+#          TargetFolder: '$(Build.ArtifactStagingDirectory)'
+#        displayName: 'Copy JAR File'
+#
+#      - task: CopyFiles@2
+#        inputs:
+#          SourceFolder: '${{ parameters.ARTIFACT_JAR_PATH }}'
+#          Contents: '${{ parameters.ARTIFACT_JAR_NAME }}'
+#          TargetFolder: '$(Build.ArtifactStagingDirectory)'
+#        displayName: 'Copy JAR File From Specified Path'
+#        condition: and(succeeded(), ${{ ne(parameters.ARTIFACT_JAR_PATH, '') }})  
+  
+      - task: CopyFiles@2
+        displayName: 'Copy gradle Debricked Lock File to Staging Directory'
+        inputs:
+          SourceFolder: '${{ parameters.BUILD_DIRECTORY }}'
+          Contents: 'gradle.debricked.lock '
+          TargetFolder: '$(Build.ArtifactStagingDirectory)'
+          
+      - script: |
+          echo "Contents of Build.ArtifactStagingDirectory after copy:"
+          ls -lrt '$(Build.ArtifactStagingDirectory)'
+        displayName: 'Debug: List Build Artifact Directory'
+      
+      - publish: $(Build.ArtifactStagingDirectory)
+        artifact: $(ms-name)
+        env:
+          ms-repo-name: $(ms-name)

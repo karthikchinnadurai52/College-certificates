@@ -1,0 +1,118 @@
+stages:
+  - stage: BuildImage
+    displayName: Build Image
+    jobs:
+    - job: BuildImage
+      steps:
+      - task: KubectlInstaller@0
+        inputs:
+          kubectlVersion: 'latest'
+      - checkout: ms-repo-name
+        clean: true
+        fetchDepth: 1
+        lfs: false
+        
+      - checkout: helm-repo-name
+        clean: true
+        fetchDepth: 1
+        lfs: false
+        
+      - script: |
+          cd $(msRepoName)
+          ls -lrt
+          lastCommitId=$(git rev-parse HEAD)
+          echo "Last Commit ID: $lastCommitId"
+          CommitId=$(echo $lastCommitId | cut -c 1-7)
+          echo "Short Commit ID: $CommitId"
+          echo "ImageName : $(ImageName)"
+          echo "Image Tag: DEV-SPRINT-$(Build.BuildNumber)"
+          echo "##vso[task.setvariable variable=CommitId]$CommitId"
+  
+          Imagetag=DEV-SPRINT-$CommitId.$(Build.BuildNumber)
+  
+          echo "##vso[task.setvariable variable=Imagetag]$Imagetag"
+          echo "New ImageName and ImageTag:  $(ImageName):$Imagetag"
+          
+        displayName: 'Display IMAGE_NAME and ImageTag Variables'
+      - task: Docker@2
+        displayName: Build an Docker image
+        inputs:
+          command: 'build'
+          containerRegistry: 'Container-Registry'
+          repository: '$(ImageName)'
+          Dockerfile: '**/Dockerfile'
+          tags: '$(Imagetag)'
+          arguments: --build-arg STOREPASS=$(STOREPASS)
+      
+      - task: Docker@2
+        displayName: Push Docker image to ACR
+        inputs:
+          command: 'push'
+          containerRegistry: 'Container-Registry'
+          repository: '$(ImageName)'
+          tags: 'DEV-SPRINT-$(CommitId).$(Build.BuildNumber)'
+          
+      - task: Kubernetes@1
+        inputs:
+          connectionType: 'Azure Resource Manager'
+          azureSubscriptionEndpoint: 'AKS-cluster'
+          azureResourceGroup: 'rg-uw1_test_arrow_aks'
+          kubernetesCluster: 'uw1akmaap001t'
+          namespace: 'dxp-dev'
+          command: 'set'
+          arguments: 'image deployment/$(msRepoName) $(msRepoName)=uw1acmaap001.azurecr.io/$(ImageName):$(Imagetag)'
+          secretType: 'dockerRegistry'
+          containerRegistryType: 'Azure Container Registry'  
+
+      - task: Kubernetes@1
+        displayName: Verify rollout status
+        inputs:
+          connectionType: 'Azure Resource Manager'
+          azureSubscriptionEndpoint: 'AKS-cluster'
+          azureResourceGroup: 'rg-uw1_test_arrow_aks'
+          kubernetesCluster: 'uw1akmaap001t'
+          namespace: 'dxp-dev'
+          command: 'rollout'
+          arguments: 'status deployment/$(msRepoName)'
+    
+  
+      - script: |
+          echo "After Push delete the Image from Agent"
+          docker images
+          docker rmi '$(ImageName):$(Imagetag)'
+          docker images
+        displayName: Delete Image from Agent
+        condition: succeededOrFailed()
+  
+      - script: |
+          cd $(helmRepoName)
+          ls -lrt
+
+          git remote set-url origin https://$(BB_USERNAME):$(BB_TOKEN)@bitbucket.org/arrowecommerce/$(helmRepoName)
+          
+          git branch
+  
+          git checkout -b $(Imagetag)
+          git branch
+          #sed -Ei "s|image: arrowdigitalgroup/bom-api:DEV-SPRINT-[0-9]+\.[0-9]+|image: arrowdigitalgroup/bom-api:DEV-SPRINT-$(Build.BuildNumber)|" file.txt
+          sed -i 's/$(msRepoName):DEV-SPRINT-[^"]*/$(msRepoName):$(Imagetag)/' backend/'$(ms_env)'/values-'$(ms_env)'.yaml
+          # Commit and push the changes
+          git add backend/'$(ms_env)'/values-'$(ms_env)'.yaml
+          git commit -m "ADOImage $(Imagetag)"
+          git push origin $(Imagetag)
+          # Checkout master and merge the new branch
+          # Create and checkout the local master branch
+          git checkout k8s-stack
+          git pull --rebase origin k8s-stack || git pull origin k8s-stack
+          git merge --no-ff $(Imagetag)
+          git push origin k8s-stack
+  
+          # Delete the feature branch locally
+          git branch -d $(Imagetag)
+          # Delete the feature branch on the remote
+          git push origin --delete $(Imagetag)
+  
+        displayName: 'Update ImageName in Bitbucket'
+        env:
+          ms_env: $(ms_env)
+          msRepoName: $(msRepoName)

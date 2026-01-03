@@ -1,0 +1,43 @@
+parameters:
+  - name: NODEJS_HOME
+    type: string
+    default: '/ado_nfs/packages/Node.js/node-v20.16.0-linux-x64'  
+    
+steps:
+  - task: Bash@3
+    displayName: "Run Shai-Hulud Detector"
+    inputs:
+      targetType: 'inline'
+      script: |
+      
+        export NODEJS_HOME=${{ parameters.NODEJS_HOME }}
+        export PATH=$NODEJS_HOME/bin:$PATH
+        
+        echo "==== Current Path detector directory ===="
+        pwd
+      
+        echo "==== Cloning detector repo ===="
+        git clone https://github.com/gensecaihq/Shai-Hulud-2.0-Detector.git /ado_nfs/packages/security-shai-hulud/detector
+      
+        echo "==== Changing directory to detector ===="
+        cd /ado_nfs/packages/security-shai-hulud/detector
+      
+        echo "==== Installing Node dependencies ===="
+        npm ci --no-audit --no-fund
+      
+        echo "==== Setting environment variables ===="
+        export INPUT_FAIL_ON_CRITICAL="true"
+        export INPUT_FAIL_ON_HIGH="true"
+        export INPUT_FAIL_ON_ANY="true"
+        export INPUT_SCAN_LOCKFILES="true"
+        export INPUT_SCAN_NODE_MODULES="false"
+        export INPUT_OUTPUT_FORMAT="json"
+        export INPUT_WORKING_DIRECTORY="$BUILD_SOURCESDIRECTORY"
+      
+        echo "==== Confirm scanner target directory ===="
+        echo "Scanning path: $INPUT_WORKING_DIRECTORY"
+        ls -la $INPUT_WORKING_DIRECTORY
+      
+        echo "==== Running detector ===="
+        node dist/index.js || true
+      

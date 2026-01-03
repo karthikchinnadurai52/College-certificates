@@ -1,0 +1,6 @@
+variables:
+
+###Pipeline Variables
+
+  - name: poolName
+    value: digital_exf_core_lin

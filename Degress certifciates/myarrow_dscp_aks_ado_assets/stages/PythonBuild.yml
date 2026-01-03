@@ -1,0 +1,19 @@
+stages:
+  - stage: BuildFortifyArtifacts
+    displayName: 'Build Python Application'
+    jobs:
+    - job: BuildFortifyArtifacts
+      workspace:
+        clean: all     
+      displayName: 'Build Python App'
+      steps:  
+      - checkout: self
+        clean: true
+      - script: |
+          pwd
+          ls -lrt
+#          $(pythonpath) -m pip install --upgrade pip
+#          $(pythonpath) -m pip install --target="./.python_packages/lib/site-packages" -r requirements.txt
+#          $(pythonpath) -m pip install pylint
+#          pylint --fail-under=8 --ignore=host.json *
+        displayName: 'Install dependencies'

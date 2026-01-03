@@ -1,0 +1,94 @@
+stages:
+- stage: BuildandDeploy
+  displayName: Build & Deploy Code to Function App
+  jobs:
+  
+  - job: BuildAndDeployToFunctionApp
+    workspace:
+      clean: all
+    steps:
+      - checkout: self
+        clean: true
+
+      - script: |
+          pwd
+          ls -lrt
+          $(pythonpath) -m pip install --upgrade pip
+          $(pythonpath) -m pip install --target="./.python_packages/lib/site-packages" -r requirements.txt
+          $(pythonpath) -m pip install pylint
+        displayName: 'Install dependencies'
+
+      - task: ArchiveFiles@2
+        inputs:
+          rootFolderOrFile: '$(Build.SourcesDirectory)/'
+          includeRootFolder: false
+          archiveType: 'zip'
+          archiveFile: $(artifactPath)
+          replaceExistingArchive: false
+      
+      - task: PublishPipelineArtifact@1
+        inputs:
+          targetPath: '$(Build.ArtifactStagingDirectory)'
+          artifact: 'PythonBuildArtifact'
+          publishLocation: 'pipeline'
+
+  - job: DeployToFunctionApp_Dev
+    workspace:
+      clean: all
+    dependsOn: BuildAndDeployToFunctionApp
+    condition: eq(variables['environment'], 'Dev')
+    steps:
+      - task: DownloadPipelineArtifact@2
+        inputs:
+          buildType: 'current'
+          project: '$(System.TeamProject)'
+          definition: '$(pipelineID)'
+          buildVersionToDownload: 'latest'
+          artifactName: 'PythonBuildArtifact'
+          targetPath: '$(Pipeline.Workspace)/artifacts'
+
+      - task: AzureFunctionApp@2
+        inputs:
+          connectedServiceNameARM: "$(devServiceConnection)"
+          appType: 'functionAppLinux'
+          appName: $(functionApp)
+          package: '$(Pipeline.Workspace)/artifacts/*.zip'
+          runtimeStack: 'PYTHON|3.10'
+          deploymentMethod: 'auto'
+          appSettings: '-BITBUCKET_BRANCH dev -FUNCTIONS_EXTENSION_VERSION ~4 -FUNCTIONS_WORKER_RUNTIME python -SCM_DO_BUILD_DURING_DEPLOYMENT 1'
+
+  - job: ManualValidation
+    dependsOn: BuildAndDeployToFunctionApp
+    condition: eq(variables['environment'], 'Prod')
+    pool: server
+    steps:
+      - task: ManualValidation@1
+        timeoutInMinutes: 5
+        inputs:
+          notifyUsers: '$(approversGroup)'
+          approvers: '$(approversGroup)'
+          instructions: 'Please approve the build'
+          allowApproversToApproveTheirOwnRuns: true
+
+  - job: DeployToFunctionApp_Prod
+    dependsOn: ManualValidation
+   # condition: eq(variables['environment'], 'Prod')
+    steps:
+      - task: DownloadPipelineArtifact@2
+        inputs:
+          buildType: 'current'
+          project: '$(System.TeamProject)'
+          definition: '$(pipelineID)'
+          buildVersionToDownload: 'latest'
+          artifactName: 'PythonBuildArtifact'
+          targetPath: '$(Pipeline.Workspace)/artifacts'
+
+      - task: AzureFunctionApp@2
+        inputs:
+          connectedServiceNameARM: "$(prodServiceConnection)"
+          appType: 'functionAppLinux'
+          appName: $(functionApp)
+          package: '$(Pipeline.Workspace)/artifacts/*.zip'
+          runtimeStack: 'PYTHON|3.10'
+          deploymentMethod: 'auto'
+          appSettings: '-BITBUCKET_BRANCH prod -FUNCTIONS_EXTENSION_VERSION ~4 -FUNCTIONS_WORKER_RUNTIME python -SCM_DO_BUILD_DURING_DEPLOYMENT 1'

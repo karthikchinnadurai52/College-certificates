@@ -1,0 +1,26 @@
+stages:
+  - stage: SelectedInventory
+    jobs:
+    - job: Manual_Intervention
+      timeoutInMinutes: 5
+      pool: server
+      steps:
+        - task: ManualValidation@1
+          inputs:
+            notifyUsers: ''
+            instructions: 'Please validate the deployment'
+            approvers: 'Testing'
+            allowApproversToApproveTheirOwnRuns: true
+          condition: eq('${{ parameters.environment }}', 'QA')
+    - deployment: ${{ parameters.environment }}
+      dependsOn: Manual_Intervention
+      condition: or(succeeded(), eq(dependencies.Manual_Intervention.result, 'skipped'))
+      environment: $(ms-repo-name)
+      strategy:
+        runOnce:
+          deploy:
+            steps:
+              - script: |
+                  echo "environment: $(environment)"
+                  echo "##vso[build.addbuildtag]Env=$(environment)"                    
+                displayName: 'Selected Inventory and Set Tag'

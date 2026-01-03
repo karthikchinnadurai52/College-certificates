@@ -1,0 +1,4 @@
+variables:
+  - name: currentPool
+
+    value: 'digital_exf_core_lin_dev'

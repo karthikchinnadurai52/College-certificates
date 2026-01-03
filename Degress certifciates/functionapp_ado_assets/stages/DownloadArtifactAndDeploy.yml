@@ -1,0 +1,35 @@
+parameters:
+  - name: Environment
+    type: string
+  - name: functionApp
+    type: string    
+  - name: yourServiceConnection
+    type: string    
+stages:
+  - stage: 'DownloadArtifactAndDeploy_${{ parameters.Environment }}'
+    displayName: 'Download Artifact and Deploy to ${{ parameters.Environment }} Function App'
+    jobs:
+    - job: DownloadArtifactAndDeploy
+      workspace:
+        clean: all
+      steps:
+
+        - download: current
+          artifact: '$(artifactName)'
+          displayName: 'Download Build Artifact'
+        
+        - script: |
+            echo "Environment : ${{ parameters.Environment }} And FunctionApp Name : ${{ parameters.functionApp }} SP Name : ${{ parameters.yourServiceConnection }}"
+             ls -lrt '$(Pipeline.Workspace)/$(artifactName)/'
+             echo "packagezip: '$(packagezip)'"
+             
+          displayName: 'Check Build Artifact'
+
+        - task: AzureFunctionApp@2
+          displayName: "Deploy to '${{ parameters.functionApp }}'"
+          inputs:
+            connectedServiceNameARM: ${{ parameters.yourServiceConnection }}
+            appType: 'functionAppLinux'
+            appName: ${{ parameters.functionApp }}
+            package: '$(packagezip)' # Adjust the artifact path if necessary            
+            deploymentMethod: 'auto'

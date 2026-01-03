@@ -1,0 +1,8 @@
+variables:
+  - name: currentPool
+
+    value: 'test_automation_pool_win'
+    
+  - name: javaHome
+
+    value: 'C:\Program Files\Java\jdk1.8.0_192\bin\'

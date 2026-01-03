@@ -1,0 +1,78 @@
+parameters:
+  - name: NODEJS_HOME
+    type: string
+    default: '/ado_nfs/packages/Node.js/node-v20.16.0-linux-x64'
+    
+stages:
+  - stage: BuildJob
+    jobs:
+    - job: BuildJob
+      steps:
+        - powershell: |
+            Write-Host "Cleaning BUILD_SOURCESDIRECTORY"
+            Remove-Item -Recurse -Force "$env:BUILD_SOURCESDIRECTORY\*"
+          displayName: 'Clean BUILD_SOURCESDIRECTORY'
+      
+        - checkout: self
+          clean: true
+        # Ensure the artifact directory is clean
+        - script: |
+            echo "Cleaning artifact staging directory..."
+            rm -rf $(Build.ArtifactStagingDirectory)/*
+          displayName: 'Clean Artifact Staging Directory'
+          
+        - script: |
+            export NODEJS_HOME=${{ parameters.NODEJS_HOME }}
+            export PATH=$NODEJS_HOME/bin:$PATH
+            echo "node and npm version"
+            node -v
+            npm -v
+      
+          displayName: 'Verify Node.js and npm versions'  
+          
+        - script: |
+            export NODEJS_HOME=${{ parameters.NODEJS_HOME }}
+            export PATH=$NODEJS_HOME/bin:$PATH
+            rm -rf package-lock.json
+            ls -lrt
+            npm install
+      
+          displayName: 'Install npm dependencies'
+        - script: |
+      
+            export NODEJS_HOME=${{ parameters.NODEJS_HOME }}
+            export PATH=$NODEJS_HOME/bin:$PATH
+            npm run build
+            ls -lrt 
+          displayName: 'Clean, Compile, and Build the project'
+        
+        # Copy additional files/folders
+        - task: CopyFiles@2
+          inputs:
+            SourceFolder: $(System.DefaultWorkingDirectory)
+            Contents: |
+              build/**
+              index.js
+              index.node.js
+              package.json
+              README.md
+            TargetFolder: $(Build.ArtifactStagingDirectory)
+          displayName: 'copy source code'  
+  
+        - script: |
+            echo "Listing artifact ArtifactStagingDirectory..."
+            ls -lrt $(Build.ArtifactStagingDirectory)
+          displayName: 'Verify Artifact Directory Contents'
+          
+        # Publish the artifact
+        #- task: PublishBuildArtifacts@1
+        #  inputs:
+        #    PathtoPublish: '$(Build.ArtifactStagingDirectory)/'
+        #    artifact: 'arrow-ui-build'
+        #    publishLocation: 'pipeline'
+        #
+        - task: PublishPipelineArtifact@1
+          inputs:
+            targetPath: '$(Build.ArtifactStagingDirectory)' # Path to the build folder
+            artifact: 'arrow-design-foundation'
+            publishLocation: 'pipeline'

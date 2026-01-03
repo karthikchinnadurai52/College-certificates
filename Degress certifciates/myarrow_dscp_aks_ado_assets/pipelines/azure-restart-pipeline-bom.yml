@@ -1,0 +1,57 @@
+# Created Pipeline to restart the K8s Service depend on the environment 
+
+trigger: none 
+
+pr: none
+
+pool:
+  name: digital_exf_core_lin
+
+parameters:
+- name: environment
+  displayName: Environment Name
+  type: string
+  default: 'DEV'
+  values:
+  - DEV
+  - QA
+  - UAT
+  - PROD
+
+- name: namespace
+  displayName: Namespace Name
+  type: string
+  default: 'arrow-bom'  ## Change to correct namespace  
+  values:
+  - arrow-bom
+  - myarrow-bom
+  - arrow-bom-qa
+  - myarrow-bom-qa
+  - arrow-bom-uat
+  - myarrow-bom-uat
+  - arrow-bom-prod
+  - myarrow-bom-prod
+ 
+- name: Service
+  displayName: Micro Service Name
+  type: string
+  default: 'bom-api'
+  values:
+  - bom-api
+  - dt-bom-api
+  
+  
+variables:
+  - group: myarrow-${{ parameters.environment }}
+  - template: ../variables/variables.yml
+  - name: serviceName
+    value: ${{ parameters.Service }}
+  - name: namespaceName 
+    value: ${{ parameters.namespace }}
+      
+stages:
+
+  - template: ../stages/restartServiceBom.yml@self
+    parameters:
+      environment: ${{ parameters.environment }}
+      Service: ${{ parameters.Service }}

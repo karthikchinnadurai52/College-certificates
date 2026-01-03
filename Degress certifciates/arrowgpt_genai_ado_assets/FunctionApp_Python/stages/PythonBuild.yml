@@ -1,0 +1,86 @@
+stages:
+  - stage: BuildJob
+    displayName: 'Build Python Application'
+    jobs:
+    - job: BuildJob
+      workspace:
+        clean: all     
+      displayName: 'Build Python App'
+      steps:  
+      - checkout: self
+        clean: true
+      - script: |
+          pwd
+          echo "Setting up environment paths..."
+          export PYTHONNOUSERSITE=1
+          export TMPDIR=/ado/tmp
+          export PIP_CACHE_DIR=/ado/pipcache
+          
+          echo "Cleaning old pip cache and temp files..."
+          rm -rf $TMPDIR/* || true
+          rm -rf $PIP_CACHE_DIR/* || true
+          
+          echo "Environment paths set:"
+          echo "TMPDIR=$TMPDIR"
+          echo "PIP_CACHE_DIR=$PIP_CACHE_DIR"          
+          ls -lrt
+          pwd
+          $(pythonpath) -m pip install --upgrade pip --no-cache-dir
+          $(pythonpath) -m pip install --target="./.python_packages/lib/site-packages" -r requirements.txt
+          echo "-----------------------------"
+          echo "---------pip pylint Checks-----------"
+          echo "-----------------------------"
+          $(pythonpath) -m pip install pylint
+          pylint --fail-under=7 --ignore=host.json *
+
+        displayName: 'Install dependencies'
+
+
+      - task: ArchiveFiles@2
+        inputs:
+          rootFolderOrFile: '$(Build.SourcesDirectory)/'
+          includeRootFolder: false
+          archiveType: 'zip'
+          archiveFile: '$(Build.ArtifactStagingDirectory)/Python-$(Build.BuildId).zip'
+          replaceExistingArchive: true
+          archiveFilePatterns: |
+            host.json
+            requirements.txt
+            function_app.py
+            helper_routes/**
+            helper_functions/**
+
+
+#      - script: |
+#          echo "Creating ZIP for Function App..."
+#          cd $(Build.SourcesDirectory)
+#      
+#          zip -r $(Build.ArtifactStagingDirectory)/Python-$(Build.BuildId).zip host.json requirements.txt function_app.py helper_routes helper_functions
+#      
+#          echo "ZIP created at $(Build.ArtifactStagingDirectory)/Python-$(Build.BuildId).zip"
+#        displayName: 'Create Function App ZIP (exclude .vscode, ado, .gitignore)'
+#
+      - task: PublishPipelineArtifact@1
+        inputs:
+          targetPath: '$(Build.ArtifactStagingDirectory)'
+          artifact: 'PythonBuildArtifact'
+          publishLocation: 'pipeline'
+
+      - script: |
+              # Exit on any error
+              # set -e
+              echo "Build SourceDirectory"
+              ls -lrt '$(Build.SourcesDirectory)/'
+              echo "---------"
+              export PATH=/ado/packages/security-wiz:$PATH
+              wizcli auth --id $(WIZ_CLIENT_ID) --secret $(WIZ_CLIENT_SECRET)
+              echo "---------"
+              pwd
+              ls -lrt
+              wizcli dir scan --path '$(Build.SourcesDirectory)/' --file-hashes-scan --policy $(WIZ_POLICY) --policy $(WIZ_POLICY1)
+        displayName: 'WIZ Scanning'
+        continueOnError: true
+    
+      # - script: |
+      #     $(pythonpath) function_app.py sdist bdist_wheel
+      #   displayName: 'Build Python app'

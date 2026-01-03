@@ -1,0 +1,78 @@
+parameters:
+  - name: lowerEnv
+    type: string
+  - name: currEnv
+    type: string
+  - name: msRepoName
+    type: string
+
+steps:
+  - script: |
+      ls -lrt
+      # Extract tags from $(lowerEnv) and $(currEnv) value files
+      lowerEnv_TAG=$(grep 'tag:' charts/services-values/$(lowerEnv)/$(msRepoName).yaml | awk '{print $2}' | tr -d "'")
+      currEnv_TAG=$(grep 'tag:' charts/services-values/$(currEnv)/$(msRepoName).yaml | awk '{print $2}' | tr -d "'")
+
+      # Debugging: Print the tags
+      echo "lowerEnv_TAG : $lowerEnv_TAG"
+      echo "currEnv_TAG : $currEnv_TAG"
+
+  
+      # Modify lowerEnv_TAG "$(lowerEnv)" with "$(currEnv)"
+      Imagetag=$(echo "$lowerEnv_TAG" | sed 's/^$(lowerEnv)/$(currEnv)/')
+  
+      # Debugging: Print the modified lowerEnv_TAG for comparison
+      echo "Modified lowerEnv_TAG (for comparison): '$Imagetag'"
+      echo "$(lowerEnv)_TAG : $lowerEnv_TAG"
+      echo "$(currEnv)_TAG : $currEnv_TAG"
+  
+      # Compare the modified lowerEnv_TAG with currEnv_TAG
+      if [ "$Imagetag" == "$currEnv_TAG" ]; then
+        echo "Tags are the same, no deployment needed."
+        echo "$(lowerEnv)_TAG : $Imagetag"
+        echo "$(currEnv)_TAG : $currEnv_TAG"
+      else
+        echo "Tags are different, updating $(currEnv) environment with new tag: $Imagetag"
+  
+        git config --global --unset-all user.name
+        git config --global --unset-all user.email
+  
+        git remote -v
+        git config --global user.email "svc_arrow_teamcity@arrow.com"
+        git config --global user.name "Arrow_Digital_CICD"
+  
+        git remote set-url origin https://$(BB_USERNAME):$(BB_TOKEN)@bitbucket.org/arrowecommerce/$(helmRepoName)
+        echo "-------------"
+        git config --list
+        echo "-------------"
+        git fetch origin
+        git checkout $(echo ado-pipeline | sed 's|refs/heads/||')
+        git branch
+        echo "-----"
+  
+        git checkout -b $Imagetag
+        git branch
+  
+        #sed -i "s/tag: \".*\"/tag: \"$Imagetag\"/" charts/services-values/'$(currEnv)'/'$(msRepoName)'.yaml
+        sed -i "s|\(tag:\s*\)'.*'|\1'$Imagetag'|" charts/services-values/$(currEnv)/$(msRepoName).yaml
+  
+        # Commit and push the changes
+        git add charts/services-values/'$(currEnv)'/'$(msRepoName)'.yaml
+        #git commit -m "ADOImage: $Imagetag"
+        git commit -m "[ADO] Updating '$(currEnv)' for '$(msRepoName)'"
+        git push origin $Imagetag
+        # Checkout master and merge the new branch
+        # Create and checkout the local master branch
+        git checkout ado-pipeline 
+        git pull --rebase origin ado-pipeline  || git pull origin ado-pipeline 
+        git merge --no-ff $Imagetag
+        git push origin ado-pipeline 
+  
+        # Delete the feature branch locally
+        git branch -d $Imagetag
+        # Delete the feature branch on the remote
+        git push origin --delete $Imagetag
+  
+  
+      fi
+    displayName: 'Re-Tags and Update ImageName in Bitbucket'

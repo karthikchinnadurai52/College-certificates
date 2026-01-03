@@ -1,0 +1,51 @@
+stages:
+- stage: ReTagImageAndDeploy
+  displayName: "Re-Tag Image and Deploy"
+  jobs:
+  - job: ReTagImageAndDeploy
+    steps:
+    - powershell: |
+        Write-Host "Cleaning BUILD_SOURCESDIRECTORY"
+         Remove-Item -Recurse -Force "$env:BUILD_SOURCESDIRECTORY\*"
+      displayName: 'Clean BUILD_SOURCESDIRECTORY'  
+
+    - task: KubectlInstaller@0
+      inputs:
+        kubectlVersion: 'latest'
+        
+    - task: HelmInstaller@1
+      inputs:
+        helmVersion: 'latest' 
+        
+    - checkout: helm-repo-name
+      clean: true
+      fetchDepth: 1
+      lfs: false    
+
+    - template: ../steps/retagtemplate.yml
+      parameters:
+        lowerEnv: $(lowerEnv)
+        currEnv: $(currEnv)   
+        msRepoName: $(msRepoName)
+        
+    - template: ../steps/gittemplate.yml
+      parameters:
+        lowerEnv: $(lowerEnv)
+        currEnv: $(currEnv)   
+        msRepoName: $(msRepoName)
+
+    - task: HelmDeploy@1
+      displayName: Deploy New Image '$(msRepoName)'
+      inputs:
+        connectionType: 'Azure Resource Manager'
+        azureSubscription: '$(azureSubscription)'
+        azureResourceGroup: '$(azureResourceGroup)'
+        kubernetesCluster: '$(kubernetesCluster)'
+        namespace: '$(namespace)'
+        command: 'upgrade'
+        chartType: 'FilePath'
+        chartPath: 'charts/backend'
+        valueFile: 'charts/services-values/$(currEnv)/$(msRepoName).yaml'
+        arguments: ' --install --history-max 3'
+        releaseName: '$(msRepoName)'
+        failOnStderr: true

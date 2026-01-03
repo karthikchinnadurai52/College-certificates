@@ -1,0 +1,64 @@
+parameters:
+  - name: USER
+    type: string
+    default: 'ydevops'
+  - name: Flow
+    type: string
+
+stages:
+  - stage: ConfigureMicroservice
+    dependsOn:
+    - ${{ if eq(parameters.Flow, 'ReleaseFlow') }}:
+      - RetrieveFortifyScanResults
+      - WizScanning
+    - ${{ if eq(parameters.Flow, 'ConfigureFlow') }}:
+      - SelectedInventory
+    ${{ if eq(parameters.Flow, 'ReleaseFlow') }}:
+      condition: succeeded('RetrieveFortifyScanResults', 'WizScanning')
+    ${{ if eq(parameters.Flow, 'ConfigureFlow') }}:
+      condition: succeeded('SelectedInventory')
+
+    displayName: 'Configure Microservice'
+    jobs:
+      - job: Configure
+        displayName: 'Configure Microservice Job'
+        steps:
+        - checkout: self
+          displayName: 'Checkout Self Repository'
+
+        - checkout: ansible-roles
+          displayName: 'Checkout Ansible Roles Repository'
+          
+        - task: DownloadSecureFile@1
+          name: 'DownloadSSHKey'
+          inputs:
+            secureFile: '${{ parameters.USER }}'  # Name of the secure file in the Library
+          
+#        - download: current
+#          artifact: $(ms-repo-name)
+
+        - script: |
+            echo "File Path: $(DownloadSSHKey.secureFilePath)"
+            ls -l $(DownloadSSHKey.secureFilePath)
+            cp $(DownloadSSHKey.secureFilePath) ~/.ssh/${{ parameters.USER }}
+            chmod 600 ~/.ssh/${{ parameters.USER }}
+            ls -l ~/.ssh/
+
+          displayName: 'Copy ssh key'
+          
+        - script: |
+            echo "Copying roles from the repository to the Ansible roles directory..."
+            cp -r ansible-roles/* ~/.ansible/roles
+            pwd
+            ls -lrt ~/.ansible/roles
+
+          displayName: 'Copy Roles to Ansible Directory'
+
+        - script: |
+            ansible-playbook $(repo_name)/$(ms_config_playbook) -i $(repo_name)/$(Profile)/inventory --extra-vars "variable_host=$(ms_group) MICROSERVICE_TARGET=$(ms_target)"
+          displayName: 'Config Microservice'
+          
+        - script: |
+            rm -f ~/.ssh/${{ parameters.USER }}
+
+          displayName: 'Cleanup SSH key'

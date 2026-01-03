@@ -1,0 +1,87 @@
+stages:
+  - stage: BuildImageAndDeploy
+    displayName: Build Image
+    jobs:
+    - job: BuildImageAndDeploy
+      steps:
+      - task: KubectlInstaller@0
+        inputs:
+          kubectlVersion: 'latest'
+      - checkout: ms-repo-name
+        clean: true
+        fetchDepth: 1
+        lfs: false
+        
+      - task: CmdLine@2
+        displayName: 'Display IMAGE_NAME and ImageTag Variables'
+        inputs:
+          script: |
+            cd $(msRepoName)
+          
+            lastCommitId=$(git rev-parse HEAD)
+            echo "Last Commit ID: $lastCommitId"
+            CommitId=$(echo $lastCommitId | cut -c 1-7)
+            echo "Short Commit ID: $CommitId"
+            echo "ImageName : $(ImageName)"
+            echo "Image Tag: DEV-SPRINT-$(Build.BuildNumber)"
+            echo "##vso[task.setvariable variable=CommitId]$CommitId"
+      
+            Imagetag=DEV-SPRINT-$CommitId.$(Build.BuildNumber)
+      
+            echo "##vso[task.setvariable variable=Imagetag]$Imagetag"
+            echo "New ImageName and ImageTag:  $(ImageName):$Imagetag"
+         
+      - task: Docker@2
+        displayName: Build an Docker image
+        inputs:
+          command: 'build'
+          containerRegistry: 'Container-Registry'
+          repository: '$(ImageName)'
+          Dockerfile: '**/Dockerfile'
+          tags: '$(Imagetag)'
+          arguments: --build-arg STOREPASS=$(STOREPASS)
+      
+      - task: Docker@2
+        displayName: Push Docker image to ACR
+        inputs:
+          command: 'push'
+          containerRegistry: 'Container-Registry'
+          repository: '$(ImageName)'
+          tags: '$(Imagetag)'
+          
+      - task: Kubernetes@1
+        displayName: 'Deployment for $(msRepoName)'
+        inputs:
+          connectionType: 'Azure Resource Manager'
+          azureSubscriptionEndpoint: 'AKS-cluster'
+          azureResourceGroup: 'rg-uw1_test_arrow_aks'
+          kubernetesCluster: 'uw1akmaap001t'
+          namespace: 'dxp-dev'
+          command: 'set'
+          arguments: 'image deployment/$(msRepoName) $(msRepoName)=uw1acmaap001.azurecr.io/$(ImageName):$(Imagetag)'
+          secretType: 'dockerRegistry'
+          containerRegistryType: 'Azure Container Registry'  
+
+      - task: Kubernetes@1
+        displayName: Verify rollout status
+        inputs:
+          connectionType: 'Azure Resource Manager'
+          azureSubscriptionEndpoint: 'AKS-cluster'
+          azureResourceGroup: 'rg-uw1_test_arrow_aks'
+          kubernetesCluster: 'uw1akmaap001t'
+          namespace: 'dxp-dev'
+          command: 'rollout'
+          arguments: 'status deployment/$(msRepoName)'
+    
+  
+      - script: |
+          echo "After Push delete the Image from Agent"
+          docker images
+          docker rmi '$(ImageName):$(Imagetag)'
+          docker images
+        displayName: Delete Image from Agent
+        condition: succeededOrFailed()
+
+        env:
+          ms_env: $(ms_env)
+          msRepoName: $(msRepoName)

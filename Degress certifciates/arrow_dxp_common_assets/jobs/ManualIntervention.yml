@@ -1,0 +1,18 @@
+parameters:
+  - name: Service
+    type: string
+  - name: environment
+    type: string
+    
+jobs:
+  - job: Manual_Intervention
+    timeoutInMinutes: 10
+    pool: server
+    steps:          
+      - task: ManualValidation@1
+        inputs:
+          notifyUsers: 'Digital_Infra_Team'
+          instructions: "Please Approve the Restart for MS: ${{ parameters.Service }} for Env ${{ parameters.environment }} "
+          approvers: 'Digital_Infra_Team'
+          allowApproversToApproveTheirOwnRuns: true
+        condition: eq('${{ parameters.environment }}', 'no_approve_prod')

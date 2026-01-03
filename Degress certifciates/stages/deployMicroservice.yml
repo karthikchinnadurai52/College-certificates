@@ -1,0 +1,75 @@
+parameters:
+  - name: USER
+    type: string
+    default: 'ydevops'
+  - name: Flow
+    type: string
+
+stages:
+  - stage: DeployMicroservice
+    dependsOn:
+    - ${{ if eq(parameters.Flow, 'ReleaseFlow') }}:
+      - ConfigureMicroservice
+    - ${{ if not(eq(parameters.Flow, 'ReleaseFlow')) }}:
+      - RetrieveFortifyScanResults
+      - WizScanning
+    ${{ if eq(parameters.Flow, 'ReleaseFlow') }}:
+      condition: succeeded('ConfigureMicroservice')
+    ${{ if not(eq(parameters.Flow, 'ReleaseFlow')) }}:
+      condition: succeeded('RetrieveFortifyScanResults', 'WizScanning')
+    displayName: 'Deploy Microservice'
+    jobs:
+      - job: Deploy
+        displayName: 'Deploy Microservice Job'
+        steps:
+        - checkout: self
+          displayName: 'Checkout Self Repository'
+
+        - checkout: ansible-roles
+          displayName: 'Checkout Ansible Roles Repository'
+          
+        - download: current
+          artifact: $(ms-repo-name)
+          displayName: 'Download Build Artifact'
+
+        - task: DownloadSecureFile@1
+          name: 'DownloadSSHKey'
+          inputs:
+            secureFile: '${{ parameters.USER }}'  # Name of the secure file in the Library
+
+        - script: |
+            echo "File Path: $(DownloadSSHKey.secureFilePath)"
+            ls -l $(DownloadSSHKey.secureFilePath)
+            cp $(DownloadSSHKey.secureFilePath) ~/.ssh/${{ parameters.USER }}
+            chmod 600 ~/.ssh/${{ parameters.USER }}
+            ls -l ~/.ssh/
+
+          displayName: 'Copy ssh key'
+          
+        - script: |
+            echo "Copying roles from the repository to the Ansible roles directory..."
+            cp -r ansible-roles/* ~/.ansible/roles
+            pwd
+            ls -lrt ~/.ansible/roles
+
+          displayName: 'Copy Roles to Ansible Directory'
+
+        - script: |
+            echo "Agent User: $(whoami)"
+            echo "Current Directory: $(pwd)"
+            
+            ansible-playbook $(repo_name)/$(ms_deploy_playbook) -i $(repo_name)/$(Profile)/inventory --extra-vars "variable_host=$(ms_group) MICROSERVICE_TARGET=$(ms_target)"
+          displayName: 'Deploy Microservice'
+
+        - script: |
+            rm -f ~/.ssh/${{ parameters.USER }}
+
+          displayName: 'Cleanup SSH key'
+          
+          env:
+            ms_deploy_playbook: $(ms_deploy_playbook)
+            ms_group: $(ms_group)
+            profile: $(Profile)
+            repo_name: $(repo_name)
+            ms-repo-name: $(ms-repo-name)
+            ms_target: $(ms_target)

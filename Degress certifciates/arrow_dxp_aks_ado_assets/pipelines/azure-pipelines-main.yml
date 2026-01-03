@@ -1,0 +1,26 @@
+##ms-user pipeline
+
+stages:
+
+ # STAGE - for buildCode a Code
+  
+  - template: ../stages/BuildMicroService.yml
+    parameters:
+      JAVA_HOME: '/ado_nfs/packages/jdks/jdk-21'
+      GRADLE_HOME: '/ado_nfs/packages/gradle-8.11.1'
+      ARTIFACT_JAR_NAME: '*.*'   
+
+ 
+ # STAGE - for buildCode a Fortify scanning code
+
+  - template: ../stages/fortifyScanning.yml
+
+ # STAGE - for buildCode a Fortify result code   
+
+  - template: ../stages/retrieveFortifyScanResults.yml
+    
+ # STAGE - for buildCode a AKS deployment result code   
+
+  - template: ../stages/AzureCommonPipeline.yml
+
+    

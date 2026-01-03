@@ -1,0 +1,150 @@
+parameters:
+  - name: Env
+    type: string
+  - name: functionApp
+    type: string
+
+stages:
+  - stage: DownloadArtifactAndDeploy_${{ parameters.Env }}
+    displayName: 'Download Artifact and Deploy to ${{ parameters.Env }} Web App'
+    jobs:
+      - job: Manual_Intervention
+        timeoutInMinutes: 30
+        pool: server
+        steps:
+            - task: ManualValidation@1
+              inputs:
+                instructions: 'Please Approve the deployment of ${{ parameters.Env }}: ${{ parameters.functionApp }}'
+                notifyUsers: '$(GenAIApprovalGroupPROD)'
+                approvers: '$(GenAIApprovalGroupPROD)'
+                allowApproversToApproveTheirOwnRuns: true
+              condition: eq(variables['Env'], 'prod')
+
+      - job: DownloadArtifactAndDeploy
+        dependsOn: Manual_Intervention
+        condition: and( eq(variables['allowDeployment'], 'yes'), or(eq(dependencies.Manual_Intervention.result, 'succeeded'), eq(dependencies.Manual_Intervention.result, 'skipped')))
+        workspace:
+          clean: all
+        displayName: 'Download Artifact and Deploy to Web App'
+        steps:
+
+        - script: |
+            #!/bin/bash
+            artifactPath="$(Pipeline.Workspace)/artifacts"
+            
+            # Ensure the directory exists
+            mkdir -p "$artifactPath"
+        
+            echo "Cleaning up old zip files in $artifactPath..."
+            find "$artifactPath" -type f -name "*.zip" -exec rm -f {} \;
+        
+            echo "Old zip files removed. Listing remaining files:"
+            ls -R "$artifactPath"
+          displayName: 'Clean up old zip files'
+#        - task: DownloadBuildArtifacts@0
+#          displayName: 'Download Build Artifacts'
+#          inputs:
+#            buildType: 'specific'
+#            project: '$(System.TeamProject)'
+#            pipeline: "$(pipelineId)" # Replace with Build Pipeline ID
+#            buildVersionToDownload: 'latest'
+#            downloadPath: '$(artifactPath)'
+#            artifactName: '$(artifactName)'
+
+        - task: DownloadPipelineArtifact@2
+          inputs:
+            buildType: 'specific'
+            project: '$(System.TeamProject)'
+            definition: "$(pipelineId)"
+            buildVersionToDownload: 'latest'
+            artifactName: '$(artifactName)'
+            targetPath: '$(artifactPath)'
+
+        # Validate Artifact
+        - script: |
+            #!/bin/bash
+            
+            ls -lrt $(artifactPath)/
+        
+            artifactFile=$(find "$(artifactPath)/" -name "*.zip")
+        
+            echo "Artifact file path: $artifactFile"
+        
+            # Check if the artifact file exists
+            if [ ! -f "$artifactFile" ]; then
+              echo "Error: Artifact file not found!"
+              exit 1
+            fi
+        
+            # Validate artifact size (set minimum size threshold, e.g., 1MB)
+            fileSize=$(stat --format=%s "$artifactFile")
+            minSize=$((1 * 1 * 1)) # 1MB in bytes
+        
+            echo "Artifact size: $fileSize bytes"
+        
+            if (( fileSize < minSize )); then
+              echo "Error: Artifact size is smaller than expected ($fileSize bytes). Minimum required: $minSize bytes."
+              exit 1
+            fi
+        
+            echo "Artifact validation successful."
+          displayName: 'Validate Artifact Size'
+        
+#        - task: AzureWebApp@1
+#          displayName: Deploy to ${{ parameters.functionApp }}
+#          inputs:
+#            azureSubscription: '$(yourServiceConnection)'
+#            appType: 'webApp'
+#            appName: ${{ parameters.functionApp }}
+#            package: '$(artifactPath)/*.zip'
+#            deploymentMethod: 'auto'
+
+#        - task: AzureFunctionApp@1
+#          displayName: 'Deploy to Function App - ${{ parameters.functionApp }}'
+#          inputs:
+#            azureSubscription: '$(yourServiceConnection)'
+#            appType: 'functionApp'
+#            appName: '${{ parameters.functionApp }}'
+#            package: '$(artifactPath)/*.zip'
+
+        - task: AzureFunctionApp@2
+          displayName: "Deploy to '${{ parameters.functionApp }}'"
+          inputs:
+            connectedServiceNameARM: '$(yourServiceConnection)'
+            appType: 'functionAppLinux'
+            appName: ${{ parameters.functionApp }}
+            package: '$(artifactPath)/*.zip' # Adjust the artifact path if necessary            
+            deploymentMethod: 'auto'
+            
+#       - task: AzureCLI@2
+#         displayName: 'Deploy Function App via Azure CLI'
+#         inputs:
+#           azureSubscription: '$(yourServiceConnection)'
+#           scriptType: 'bash'
+#           scriptLocation: 'inlineScript'
+#           inlineScript: |
+#             echo "Starting deployment to Function App: ${{ parameters.functionApp }}"
+#      
+#             # Optional: verify private endpoint connectivity (useful for debugging)
+#             nslookup ${{ parameters.functionApp }}.azurewebsites.net || true
+#             
+#             echo "Deploying Function App: ${{ parameters.functionApp }}"
+#             ZIP_PATH=$(find "$(artifactPath)" -name "*.zip" | head -n 1)
+#             echo "Found ZIP: $ZIP_PATH"
+#             
+#             # Deploy ZIP package
+#             az functionapp deployment source config-zip --name "${{ parameters.functionApp }}" --resource-group "$(resourceGroupName)" --src "$ZIP_PATH" --verbose
+#             
+#             # Force sync triggers (required for private endpoint / VNet)
+#             az functionapp sync-functions name "${{ parameters.functionApp }}" resource-group "$(resourceGroupName)"
+#      
+#             echo "✅ Deployment complete."
+
+      - job: SkippingAllStages
+        condition: eq(variables.allowDeployment, 'no')
+        displayName: 'Skipping All Stages'
+        steps:
+        
+        - script: |
+            echo "Please select correct parameters for environment and region"
+          displayName: 'Skipped due to wrong parameters'

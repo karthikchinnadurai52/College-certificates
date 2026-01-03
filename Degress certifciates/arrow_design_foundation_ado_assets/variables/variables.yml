@@ -1,0 +1,61 @@
+variables:
+  ## design foundation variables ##
+  - name: currentPool
+    value: 'digital_exf_core_lin'
+
+  - name: ms-repo-name
+    value: 'arrow-design-foundation'
+    
+  - name: ImageName
+    value: "arrowdigitalgroup/$(ms-repo-name)"
+
+  - name: helmRepoName
+    value: "aks-configuration"
+  - name: helmBranch
+    value: "ado-pipeline"
+  - name: STOREPASS
+    value: changeit
+  - name: BB_USERNAME
+    value: $(BBusername)
+  - name: BB_TOKEN
+    value: $(BBtoken)
+
+###Fortify Variables ---arrow-design-foundation  
+    
+  - name: rid
+    value: "1364625"
+  - name: staticBaselineCritical
+    value: 20
+  - name: staticBaselineHigh
+    value: 20
+  - name: staticBaselineLow
+    value: 20
+  - name: staticBaselineMedium
+    value: 20
+  - name: debrickedBaselineCritical
+    value: 20
+  - name: debrickedBaselineHigh
+    value: 20
+  - name: debrickedBaselineLow
+    value: 20
+  - name: debrickedBaselineMedium
+    value: 20
+###wiz Variables
+  - name: WIZ_SCAN
+    value: ""
+  - name: wizVulnerablePkgCRITICAL
+    value: 50
+  - name: wizVulnerablePkgHIGH
+    value: 50
+  - name: wizVulnerablePkgMEDIUM
+    value: 50
+  - name: wizVulnerablePkgLOW
+    value: 50
+  - name: wizVulnerabilitiesCRITICAL
+    value: 50
+  - name: wizVulnerabilitiesHIGH
+    value: 50
+  - name: wizVulnerabilitiesMEDIUM
+    value: 50
+  - name: wizVulnerabilitiesLOW
+    value: 50    

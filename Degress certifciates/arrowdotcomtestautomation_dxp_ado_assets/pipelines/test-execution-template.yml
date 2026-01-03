@@ -1,0 +1,92 @@
+# File: automation-template.yml
+# Parameters passed to this template from the main ADO YAML
+parameters:
+  - { name: hostsSet, type: string, default: '' }
+  - { name: buildConfiguration, type: string, default: '' }
+  - { name: suite, type: string, default: '' }
+  - { name: testRunTitle, type: string, default: '' }
+  - { name: browserList, type: string, default: '' }
+
+jobs: 
+- job: TestExecution
+  workspace:
+    clean: all
+  timeoutInMinutes: 600
+  variables:
+  - template: ../variables/variables.yml@ado_templates_and_scripts
+
+  steps:
+  - checkout: self
+  - checkout: ado_templates_and_scripts
+
+  - task: PowerShell@2
+    inputs:
+      targetType: 'filePath'
+      filePath: '$(adoTemplatesBaseFolder)/automationScripts/runScheduledTask.ps1'
+      arguments: '-hostsSet "$(hostsSet)"'
+    displayName: 'Set hosts file'
+
+  - task: NuGetCommand@2
+    inputs:
+      restoreSolution: '$(restoreSolution)'
+    displayName: Nuget Restore
+
+  - task: VisualStudioTestPlatformInstaller@1
+    inputs:
+      packageFeedSelector: 'nugetOrg'
+      versionSelector: 'specificVersion'
+      testPlatformVersion: '$(testPlatformVersion)'
+
+  - task: VSBuild@1
+    inputs:
+      solution: '$(restoreSolution)'
+      vsVersion: '16.0'
+      msbuildArgs: '/p:Configuration=$(buildConfiguration) /nowarn:CS0108,CS0168,CS0105,CS0219,CS0169,CS0649,CS0162,CS0414,CS0067,CS0618'
+      platform: 'Any CPU'
+      clean: true
+      msbuildArchitecture: 'x64'
+    displayName: Visual Studio Solution Build
+
+  - task: PowerShell@2
+    inputs:
+      targetType: 'filePath'
+      filePath: '$(adoTemplatesBaseFolder)/automationScripts/executeNUnitTests.ps1'
+      arguments: '-System_DefaultWorkingDirectory "$(System.DefaultWorkingDirectory)" -automationRepoName "$(automationRepoName)" -buildConfiguration "$(buildConfiguration)" -suite "$(suite)"'
+    continueOnError: true
+    displayName: 'Execute NUnit Tests'
+
+  - task: ArchiveFiles@2
+    inputs:
+      rootFolderOrFile: '$(System.DefaultWorkingDirectory)\$(automationRepoName)\DXP.Digital\bin\$(buildConfiguration)\reports'
+      includeRootFolder: false
+      archiveType: 'zip'
+      archiveFile: 'LastRun.zip'
+      replaceExistingArchive: true
+    displayName: Create Result Archive
+
+  - task: PublishBuildArtifacts@1
+    inputs:
+      PathtoPublish: '$(System.DefaultWorkingDirectory)\lastrun.zip'
+      ArtifactName: 'LastRun'
+      publishLocation: 'Container'
+    displayName: Publish Result Archive
+
+  - task: PublishHtmlReport@3
+    inputs:
+      reportDir: '$(System.DefaultWorkingDirectory)\$(automationRepoName)\DXP.Digital\bin\$(buildConfiguration)\reports\LastRun\TestSummaryExtentReport.html'
+      tabName: "TestSummaryExtentReport.html"
+    displayName: Publish Extent Report
+
+  - task: PublishHtmlReport@3
+    inputs:
+      reportDir: '$(System.DefaultWorkingDirectory)\$(automationRepoName)\DXP.Digital\bin\$(buildConfiguration)\reports\LastRun\testsummary.html'
+      tabName: "testsummary.html"
+    displayName: Publish Test Summary
+
+  - task: PowerShell@2
+    inputs:
+      targetType: 'filePath'
+      filePath: '$(adoTemplatesBaseFolder)/automationScripts/cleanUpWorkspace.ps1'
+      arguments: '-System_DefaultWorkingDirectory "$(System.DefaultWorkingDirectory)" -automationRepoName "$(automationRepoName)"'
+    displayName: 'Clean up workspace'
+    continueOnError: true

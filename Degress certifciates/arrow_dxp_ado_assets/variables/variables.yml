@@ -1,0 +1,63 @@
+variables:
+
+###Pipeline Variables
+  - name: ms-repo-name
+    value: "arrow-dxp"
+  - name: ms_target
+    value: "$(Pipeline.Workspace)/$(ms-repo-name)"
+  - name: poolName
+    value: digital_exf_core_lin
+
+  - name: ImageName
+    value: "arrowdigitalgroup/$(ms-repo-name)"
+
+  - name: helmRepoName
+    value: "aks-configuration"
+  - name: helmBranch
+    value: "master"
+  - name: STOREPASS
+    value: changeit
+  - name: BB_USERNAME
+    value: $(BBusername)
+  - name: BB_TOKEN
+    value: $(BBtoken)
+    
+###Fortify Variables   
+    
+  - name: rid
+    value: "1364630"
+  - name: staticBaselineCritical
+    value: 20
+  - name: staticBaselineHigh
+    value: 40
+  - name: staticBaselineLow
+    value: 40
+  - name: staticBaselineMedium
+    value: 40
+  - name: debrickedBaselineCritical
+    value: 20
+  - name: debrickedBaselineHigh
+    value: 40
+  - name: debrickedBaselineLow
+    value: 40
+  - name: debrickedBaselineMedium
+    value: 40
+###wiz Variables
+  - name: WIZ_SCAN
+    value: ""
+  - name: wizVulnerablePkgCRITICAL
+    value: 20
+  - name: wizVulnerablePkgHIGH
+    value: 20
+  - name: wizVulnerablePkgMEDIUM
+    value: 20
+  - name: wizVulnerablePkgLOW
+    value: 20
+  - name: wizVulnerabilitiesCRITICAL
+    value: 20
+  - name: wizVulnerabilitiesHIGH
+    value: 20
+  - name: wizVulnerabilitiesMEDIUM
+    value: 20
+  - name: wizVulnerabilitiesLOW
+    value: 30

@@ -1,0 +1,611 @@
+# Node.js with Angular
+
+# Build a Node.js project that uses Angular.
+# Add steps that analyze code, save build artifacts, deploy, and more:
+# https://docs.microsoft.com/azure/devops/pipelines/languages/javascript
+
+
+jobs: 
+  - job: CheckFortify
+    pool: server
+
+    strategy:
+      parallel: 1
+
+    variables:
+      - template: ../variables/variables.yml@ado_templates_and_scripts
+
+    steps:        
+    - task: ManualValidation@1
+
+      inputs:
+        notifyUsers: '$(fortifySkipNotificationList)'
+        instructions: 'Please confirm Fortify should be skipped'
+        approvers: '$(fortifySkipApproversList)'
+        allowApproversToApproveTheirOwnRuns: true
+      condition: eq(variables['skipFortifyScans'], 'true')
+
+  - job: BuildJob
+    pool:
+      name: $(currentPool)
+      demands:
+        - checkoutAgent
+    dependsOn: CheckFortify
+    strategy:
+      parallel: 1
+
+    variables:
+      - template: ../variables/variables.yml@ado_templates_and_scripts
+
+    steps:        
+      - powershell: |
+          Write-Host "##vso[build.addbuildtag]App= $(appName) Build"
+        displayName: Set Tags
+
+      - powershell: |
+          Write-Host "Cleaning BUILD_SOURCESDIRECTORY"
+          Remove-Item -Recurse -Force "$env:BUILD_SOURCESDIRECTORY\*"
+        displayName: 'Clean BUILD_SOURCESDIRECTORY'
+
+      - checkout: self
+        clean: true
+      - checkout: ado_templates_and_scripts
+        clean: true
+
+      # Set Version Number
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+            $year = "$(BuildYear)".Trim()
+            $month = "$(BuildMonth)".Trim()
+            $day = "$(BuildDay)".Trim()
+            $buildNumber = "$(BuildNumber)".Trim()
+            Write-Output "##vso[build.updatebuildnumber]$year.$month.$day.$buildNumber"
+            Write-Output "##vso[task.setvariable variable=customBuildVersion]$year.$month.$day.$buildNumber"
+        displayName: 'Set Version Number'
+ 
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            # Create package lock file for Fortify, start setting paths
+            $env:NODEJS_HOME = "$(nodePath)"
+            $env:PATH = "$env:NODEJS_HOME;$env:PATH"
+            
+            # Ensure the directory exists
+            $directory = "$(appName)"
+            if (-not (Test-Path -Path $directory)) {
+                New-Item -ItemType Directory -Path $directory
+            }
+            
+            # Create a .npmrc file to use the PAT for authentication
+            $npmrcPath = "$directory\.npmrc"
+            $npmRegistry = "$(npmRegistry)"
+            $npmAuthToken = "$(System.AccessToken)"
+            
+            # Content to write to .npmrc 
+            $contentLines = @"
+            registry=https://pkgs.dev.azure.com/arwdevops/digital/_packaging/npm-feed/npm/registry/
+            //pkgs.dev.azure.com/arwdevops/digital/_packaging/npm-feed/npm/registry/:_authToken=$npmAuthToken
+            @arrow:registry=https://pkgs.dev.azure.com/arwdevops/digital/_packaging/npm-feed/npm/registry/
+            "@
+
+            Set-Content -Path $npmrcPath -Value $contentLines
+
+            # Log the .npmrc content to ensure it's written correctly (for debugging purposes only, remove or comment out this line after verifying)
+            Get-Content -Path $npmrcPath | Write-Host
+
+            # Run npm install with the registry specified
+            cd "$(appName)"
+            npm install --package-lock-only --legacy-peer-deps   
+          errorActionPreference: 'continue'
+          ignoreLASTEXITCODE: true
+        displayName: Create Package-Lock File for Fortify Scan
+
+      - task: PowerShell@2
+        displayName: 'Run Shai-Hulud Detector'
+        inputs:
+          filePath: 'ado_templates_and_scripts/shared_utility_scripts/shaiHuludDetector.ps1'
+          arguments: '-nodePath "$(nodePath)"'
+        env:
+          NODEPATH: '$(nodePath)'
+
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            # Setup dependent paths
+            $env:SCANCENTRAL_HOME = "$(scanCentralPath)"
+            $env:PATH = "$env:SCANCENTRAL_HOME;$env:PATH"
+            $env:JAVA_HOME = "$(javaHome)"
+            $env:PATH = "$env:JAVA_HOME;$env:PATH"
+
+            #Use scancentral.bat
+            $compressedFilePath = "$sourceDirectory\$(appName)\$env:BUILD_BUILDID.zip"
+            Write-Output "##vso[task.setvariable variable=sourceZip]$compressedFilePath"
+            Write-Host "Current working directory before cd: $(Get-Location)"
+            cd "$(appName)"
+            Write-Host "Current working directory after cd: $(Get-Location)"
+
+            ## Change directory to working build directory and run ScanCentral batch file to compress source for upload ##
+            scancentral.bat package -bt none -o $compressedFilePath -exclude "scripts" -exclude "ADO" -exclude ".npmrc"
+            Write-Output "##vso[task.setvariable variable=sourceZip]$compressedFilePath"
+        displayName: Create Fortify Static Asset
+
+      # Retrieve secrets from Azure Key Vault
+      - task: AzureKeyVault@2
+        inputs:
+          azureSubscription: 'mi_uw1miindo002p'
+          KeyVaultName: 'uw1kvindo001p'
+          SecretsFilter: '*'
+          RunAsPreJob: false
+        displayName: "DEVOPS Azure Key Vault Retrieval"
+
+      # Perform Fortify Scans
+      - task: PowerShell@2
+        displayName: 'Fortify Scans'
+        inputs:
+          filePath: 'ado_templates_and_scripts/shared_utility_scripts/buildFortifyScans.ps1'
+          arguments: '-fortifyClientID "$(FORTIFYCLIENTID)" -fortifyClientSecret "$(FORTIFYCLIENTSECRET)"'
+        env:
+          FORTIFYCLIENTID: $(FORTIFYCLIENTID)
+          FORTIFYCLIENTSECRET: $(FORTIFYCLIENTSECRET)
+          RELEASEID: $(releaseID)
+          FORTIFYJARLOCATION: $(fortifyJarLocation)
+          SOURCEZIP: $(sourceZip)
+          TENANTCODE: $(tenantCode)
+          TECHNOLOGYSTACKID: $(technologyStackId)
+          ENTITLEMENTPREFERENCETYPE: $(entitlementPreferenceType)
+          AUDITPREFERENCEID: $(auditPreferenceId)
+          LANGUAGELEVELID: $(parameters.languageLevelId)
+          ASSESSMENTTYPEID: $(AssessmentTypeID)
+          DEBRICKEDBASELINECRITICAL: $(fortify-arrow-com-frontend-apps-debricked-baseline-critical)
+          DEBRICKEDBASELINEHIGH: $(fortify-arrow-com-frontend-apps-debricked-baseline-high)
+          DEBRICKEDBASELINELOW: $(fortify-arrow-com-frontend-apps-debricked-baseline-low)
+          DEBRICKEDBASELINEMEDIUM: $(fortify-arrow-com-frontend-apps-debricked-baseline-medium)
+          STATICBASELINECRITICAL: $(fortify-arrow-com-frontend-apps-static-baseline-critical)
+          STATICBASELINEHIGH: $(fortify-arrow-com-frontend-apps-static-baseline-high)
+          STATICBASELINELOW: $(fortify-arrow-com-frontend-apps-static-baseline-low)
+          STATICBASELINEMEDIUM: $(fortify-arrow-com-frontend-apps-static-baseline-medium)
+        condition: and(succeeded(), eq(variables['skipFortifyScans'], 'false'))
+
+      # Label Skipping of Fortify Scans
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            Write-Host "##vso[build.addbuildtag]Fortify Skipped"
+        condition: and(succeeded(), eq(variables['skipFortifyScans'], 'true'))
+        displayName: 'Add Fortify Skip Label'
+
+      # Prepare the build agent with configuration parameters and install NPM dependencies for the application build
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+            Write-Host "Building the project..."
+            $env:NODEJS_HOME = "$(nodePath)"
+            $env:PATH = "$env:NODEJS_HOME;$env:PATH"
+            cd "$(appName)"
+            npm install --legacy-peer-deps 
+            Remove-Item .npmrc
+        displayName: 'Install Node Packages'
+
+      - task: PowerShell@2
+        displayName: 'Run Shai-Hulud Detector'
+        inputs:
+          filePath: 'ado_templates_and_scripts/shared_utility_scripts/shaiHuludDetector.ps1'
+          arguments: '-nodePath "$(nodePath)"'
+        env:
+          NODEPATH: '$(nodePath)'
+
+      # Retrieve secrets from Azure Key Vault for use in environment.dev.ts file
+      - task: AzureKeyVault@2
+        inputs:
+          azureSubscription: 'SP_SF_NON_PROD - Service Connection'
+          KeyVaultName: 'uw1kvsccd001q'
+          SecretsFilter: '*'
+          RunAsPreJob: false
+        displayName: "DEV Azure Key Vault Retrieval"
+
+      # PowerShell task to process the environment file and swap placeholders for Azure Key Vault (AKV) values
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            # Define the path to the config file
+
+            $configFilePath = "$(System.DefaultWorkingDirectory)/$(appName)/src/environments/environment.dev.ts"
+            
+            # Hashtable to store placeholders and their corresponding secrets
+            $secrets = @{          
+              "ARROW-FE-CO-MERCHANTID" = "$(ARROW-FE-CO-MERCHANTID)"
+              "ARROW-FE-CO-NVIDIA-CLIENT-ID" = "$(ARROW-FE-CO-NVIDIA-CLIENT-ID)"
+              "ARROW-FE-CO-NVIDIA-DOMAIN" = "$(ARROW-FE-CO-NVIDIA-DOMAIN)"
+              "ARROW-FE-CO-NVIDIA-CUSTOM-DOMAIN" = "$(ARROW-FE-CO-NVIDIA-CUSTOM-DOMAIN)"
+              "ARROW-FE-CO-SET-GTMID" = "$(ARROW-FE-CO-SET-GTMID)"
+              "ARROW-FE-CO-SET-LIVEAGENT-ORGID" = "$(ARROW-FE-CO-SET-LIVEAGENT-ORGID)"
+              "ARROW-FE-CO-SET-LIVEAGENT-DEPLOYMENTID" = "$(ARROW-FE-CO-SET-LIVEAGENT-DEPLOYMENTID)"
+              "ARROW-FE-CO-SET-LIVEAGENT-CHATBUTTONID1" = "$(ARROW-FE-CO-SET-LIVEAGENT-CHATBUTTONID1)"
+              "ARROW-FE-CO-SET-LIVEAGENT-CHATBUTTONID2" = "$(ARROW-FE-CO-SET-LIVEAGENT-CHATBUTTONID2)"
+              "ARROW-FE-CO-SET-NEWRELICLICENSEKEY" = "$(ARROW-FE-CO-SET-NEWRELICLICENSEKEY)"
+              "ARROW-FE-CO-SET-NEWRELICAPPLICATIONID" = "$(ARROW-FE-CO-SET-NEWRELICAPPLICATIONID)"
+              "ARROW-FE-CO-SET-PAYPAL-CLIENTID" = "$(ARROW-FE-CO-SET-PAYPAL-CLIENTID)"
+              "ARROW-FE-CO-SET-SOASTAAPIKEY" = "$(ARROW-FE-CO-SET-SOASTAAPIKEY)"
+              "ARROW-FE-CO-SET-GOOGLEMAPS-APIKEY" = "$(ARROW-FE-CO-SET-GOOGLEMAPS-APIKEY)"
+              "ARROW-FE-CO-SET-HAZMATSELLERID" = "$(ARROW-FE-CO-SET-HAZMATSELLERID)"
+              "ARROW-FE-CO-SET-OPTIMIZELYPROJECTID" = "$(ARROW-FE-CO-SET-OPTIMIZELYPROJECTID)"
+              "ARROW-FE-CO-SET-CYBERSOURCE-ORGID" = "$(ARROW-FE-CO-SET-CYBERSOURCE-ORGID)"
+              "ARROW-FE-CO-SET-BLOOMREACH-ACCT-ID" = "$(ARROW-FE-CO-SET-BLOOMREACH-ACCT-ID)"
+              "ARROW-FE-CO-SET-RECAPTCHA-SITEKEY" = "$(ARROW-FE-CO-SET-RECAPTCHA-SITEKEY)"
+              "ARROW-FE-CO-SET-SECUREACCEP-CHECKOUT-DEV-ACCESSKEY" = "$(ARROW-FE-CO-SET-SECUREACCEP-CHECKOUT-DEV-ACCESSKEY)"
+              "ARROW-FE-CO-SET-SECUREACCEP-CHECKOUT-DEV-PROFILEID" = "$(ARROW-FE-CO-SET-SECUREACCEP-CHECKOUT-DEV-PROFILEID)"
+              "ARROW-FE-CO-SET-SECUREACCEP-DEV-ACCESSKEY" = "$(ARROW-FE-CO-SET-SECUREACCEP-DEV-ACCESSKEY)"
+              "ARROW-FE-CO-SET-SECUREACCEP-DEV-PROFILEID" = "$(ARROW-FE-CO-SET-SECUREACCEP-DEV-PROFILEID)"
+              "ARROW-FE-CO-SET-SECUREACCEP-QA-ACCESSKEY" = "$(ARROW-FE-CO-SET-SECUREACCEP-QA-ACCESSKEY)"
+              "ARROW-FE-CO-SET-SECUREACCEP-QA-PROFILEID" = "$(ARROW-FE-CO-SET-SECUREACCEP-QA-PROFILEID)"
+              "ARROW-FE-CO-SET-SECUREACCEP-QA-INT-ACCESSKEY" = "$(ARROW-FE-CO-SET-SECUREACCEP-QA-INT-ACCESSKEY)"
+              "ARROW-FE-CO-SET-SECUREACCEP-QA-INT-PROFILEID" = "$(ARROW-FE-CO-SET-SECUREACCEP-QA-INT-PROFILEID)"
+            }
+            # Read the config file
+
+            $content = Get-Content $configFilePath
+
+
+            # Perform replacements of placeholders with secrets
+
+            foreach ($key in $secrets.Keys) {
+                $value = $secrets[$key]
+                $content = $content -replace $key, $value
+            }
+
+            # Write the updated content back to the file after all replacements have taken place
+
+            $content | Set-Content $configFilePath
+        displayName: 'DEV - Azure Key Vault Replacing the Secrets'
+
+      # Retrieve secrets from Azure Key Vault for use in environment.qa.ts file
+      - task: AzureKeyVault@2
+        inputs:
+          azureSubscription: 'SP_SF_NON_PROD - Service Connection'
+          KeyVaultName: 'uw1kvsccd001q'
+          SecretsFilter: '*'
+          RunAsPreJob: false
+        displayName: "QA Azure Key Vault Retrieval"
+
+      # PowerShell task to process the environment file and swap placeholders for Azure Key Vault (AKV) values
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            $configFilePath = "$(System.DefaultWorkingDirectory)/$(appName)/src/environments/environment.qa.ts"
+            
+            # Hashtable to store placeholders and their corresponding secrets
+            $secrets = @{
+              "ARROW-FE-CO-MERCHANTID" = "$(ARROW-FE-CO-MERCHANTID)"
+              "ARROW-FE-CO-NVIDIA-CLIENT-ID" = "$(ARROW-FE-CO-NVIDIA-CLIENT-ID)"
+              "ARROW-FE-CO-NVIDIA-DOMAIN" = "$(ARROW-FE-CO-NVIDIA-DOMAIN)"
+              "ARROW-FE-CO-NVIDIA-CUSTOM-DOMAIN" = "$(ARROW-FE-CO-NVIDIA-CUSTOM-DOMAIN)"
+              "ARROW-FE-CO-SET-GTMID" = "$(ARROW-FE-CO-SET-GTMID)"
+              "ARROW-FE-CO-SET-LIVEAGENT-ORGID" = "$(ARROW-FE-CO-SET-LIVEAGENT-ORGID)"
+              "ARROW-FE-CO-SET-LIVEAGENT-DEPLOYMENTID" = "$(ARROW-FE-CO-SET-LIVEAGENT-DEPLOYMENTID)"
+              "ARROW-FE-CO-SET-LIVEAGENT-CHATBUTTONID1" = "$(ARROW-FE-CO-SET-LIVEAGENT-CHATBUTTONID1)"
+              "ARROW-FE-CO-SET-LIVEAGENT-CHATBUTTONID2" = "$(ARROW-FE-CO-SET-LIVEAGENT-CHATBUTTONID2)"
+              "ARROW-FE-CO-SET-NEWRELICLICENSEKEY" = "$(ARROW-FE-CO-SET-NEWRELICLICENSEKEY)"
+              "ARROW-FE-CO-SET-NEWRELICAPPLICATIONID" = "$(ARROW-FE-CO-SET-NEWRELICAPPLICATIONID)"
+              "ARROW-FE-CO-SET-PAYPAL-CLIENTID" = "$(ARROW-FE-CO-SET-PAYPAL-CLIENTID)"
+              "ARROW-FE-CO-SET-SOASTAAPIKEY" = "$(ARROW-FE-CO-SET-SOASTAAPIKEY)"
+              "ARROW-FE-CO-SET-GOOGLEMAPS-APIKEY" = "$(ARROW-FE-CO-SET-GOOGLEMAPS-APIKEY)"
+              "ARROW-FE-CO-SET-HAZMATSELLERID" = "$(ARROW-FE-CO-SET-HAZMATSELLERID)"
+              "ARROW-FE-CO-SET-OPTIMIZELYPROJECTID" = "$(ARROW-FE-CO-SET-OPTIMIZELYPROJECTID)"
+              "ARROW-FE-CO-SET-CYBERSOURCE-ORGID" = "$(ARROW-FE-CO-SET-CYBERSOURCE-ORGID)"
+              "ARROW-FE-CO-SET-BLOOMREACH-ACCT-ID" = "$(ARROW-FE-CO-SET-BLOOMREACH-ACCT-ID)"
+              "ARROW-FE-CO-SET-RECAPTCHA-SITEKEY" = "$(ARROW-FE-CO-SET-RECAPTCHA-SITEKEY)"
+              "ARROW-FE-CO-SET-SECUREACCEP-CHECKOUT-DEV-ACCESSKEY" = "$(ARROW-FE-CO-SET-SECUREACCEP-CHECKOUT-DEV-ACCESSKEY)"
+              "ARROW-FE-CO-SET-SECUREACCEP-CHECKOUT-DEV-PROFILEID" = "$(ARROW-FE-CO-SET-SECUREACCEP-CHECKOUT-DEV-PROFILEID)"
+              "ARROW-FE-CO-SET-SECUREACCEP-DEV-ACCESSKEY" = "$(ARROW-FE-CO-SET-SECUREACCEP-DEV-ACCESSKEY)"
+              "ARROW-FE-CO-SET-SECUREACCEP-DEV-PROFILEID" = "$(ARROW-FE-CO-SET-SECUREACCEP-DEV-PROFILEID)"
+              "ARROW-FE-CO-SET-SECUREACCEP-QA-ACCESSKEY" = "$(ARROW-FE-CO-SET-SECUREACCEP-QA-ACCESSKEY)"
+              "ARROW-FE-CO-SET-SECUREACCEP-QA-PROFILEID" = "$(ARROW-FE-CO-SET-SECUREACCEP-QA-PROFILEID)"
+              "ARROW-FE-CO-SET-SECUREACCEP-QA-INT-ACCESSKEY" = "$(ARROW-FE-CO-SET-SECUREACCEP-QA-INT-ACCESSKEY)"
+              "ARROW-FE-CO-SET-SECUREACCEP-QA-INT-PROFILEID" = "$(ARROW-FE-CO-SET-SECUREACCEP-QA-INT-PROFILEID)"
+            }
+            # Read the config file
+
+            $content = Get-Content $configFilePath
+
+            # Perform replacements of placeholders with secrets
+
+            foreach ($key in $secrets.Keys) {
+                $value = $secrets[$key]
+                $content = $content -replace $key, $value
+            }
+
+            # Write the updated content back to the file after all replacements have taken place
+
+            $content | Set-Content $configFilePath
+        displayName: 'QA - Azure Key Vault Replacing the Secrets'
+
+      # Retrieve secrets from Azure Key Vault for use in environment.staging.ts file
+      - task: AzureKeyVault@2
+        inputs:
+          azureSubscription: 'SP_SF_NON_PROD - Service Connection'
+          KeyVaultName: 'uw1kvsccd001q'
+          SecretsFilter: '*'
+          RunAsPreJob: false
+        displayName: "Staging Azure Key Vault Retrieval"
+
+      # PowerShell task to process the environment file and swap placeholders for Azure Key Vault (AKV) values
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            $configFilePath = "$(System.DefaultWorkingDirectory)/$(appName)/src/environments/environment.staging.ts"
+      
+            # Hashtable to store placeholders and their corresponding secrets
+            $secrets = @{
+              "ARROW-FE-CO-MERCHANTID" = "$(ARROW-FE-CO-MERCHANTID)"
+              "ARROW-FE-CO-NVIDIA-CLIENT-ID" = "$(ARROW-FE-CO-NVIDIA-CLIENT-ID)"
+              "ARROW-FE-CO-NVIDIA-DOMAIN" = "$(ARROW-FE-CO-NVIDIA-DOMAIN)"
+              "ARROW-FE-CO-NVIDIA-CUSTOM-DOMAIN" = "$(ARROW-FE-CO-NVIDIA-CUSTOM-DOMAIN)"
+              "ARROW-FE-CO-SET-GTMID" = "$(ARROW-FE-CO-SET-GTMID)"
+              "ARROW-FE-CO-SET-LIVEAGENT-ORGID" = "$(ARROW-FE-CO-SET-LIVEAGENT-ORGID)"
+              "ARROW-FE-CO-SET-LIVEAGENT-DEPLOYMENTID" = "$(ARROW-FE-CO-SET-LIVEAGENT-DEPLOYMENTID)"
+              "ARROW-FE-CO-SET-LIVEAGENT-CHATBUTTONID1" = "$(ARROW-FE-CO-SET-LIVEAGENT-CHATBUTTONID1)"
+              "ARROW-FE-CO-SET-LIVEAGENT-CHATBUTTONID2" = "$(ARROW-FE-CO-SET-LIVEAGENT-CHATBUTTONID2)"
+              "ARROW-FE-CO-SET-NEWRELICLICENSEKEY" = "$(ARROW-FE-CO-SET-NEWRELICLICENSEKEY)"
+              "ARROW-FE-CO-SET-NEWRELICAPPLICATIONID" = "$(ARROW-FE-CO-SET-NEWRELICAPPLICATIONID)"
+              "ARROW-FE-CO-SET-PAYPAL-CLIENTID" = "$(ARROW-FE-CO-SET-PAYPAL-CLIENTID)"
+              "ARROW-FE-CO-SET-SOASTAAPIKEY" = "$(ARROW-FE-CO-SET-SOASTAAPIKEY)"
+              "ARROW-FE-CO-SET-GOOGLEMAPS-APIKEY" = "$(ARROW-FE-CO-SET-GOOGLEMAPS-APIKEY)"
+              "ARROW-FE-CO-SET-HAZMATSELLERID" = "$(ARROW-FE-CO-SET-HAZMATSELLERID)"
+              "ARROW-FE-CO-SET-OPTIMIZELYPROJECTID" = "$(ARROW-FE-CO-SET-OPTIMIZELYPROJECTID)"
+              "ARROW-FE-CO-SET-CYBERSOURCE-ORGID" = "$(ARROW-FE-CO-SET-CYBERSOURCE-ORGID)"
+              "ARROW-FE-CO-SET-BLOOMREACH-ACCT-ID" = "$(ARROW-FE-CO-SET-BLOOMREACH-ACCT-ID)"
+              "ARROW-FE-CO-SET-RECAPTCHA-SITEKEY" = "$(ARROW-FE-CO-SET-RECAPTCHA-SITEKEY)"
+              "ARROW-FE-CO-SET-SECUREACCEP-CHECKOUT-DEV-ACCESSKEY" = "$(ARROW-FE-CO-SET-SECUREACCEP-CHECKOUT-DEV-ACCESSKEY)"
+              "ARROW-FE-CO-SET-SECUREACCEP-CHECKOUT-DEV-PROFILEID" = "$(ARROW-FE-CO-SET-SECUREACCEP-CHECKOUT-DEV-PROFILEID)"
+              "ARROW-FE-CO-SET-SECUREACCEP-DEV-ACCESSKEY" = "$(ARROW-FE-CO-SET-SECUREACCEP-DEV-ACCESSKEY)"
+              "ARROW-FE-CO-SET-SECUREACCEP-DEV-PROFILEID" = "$(ARROW-FE-CO-SET-SECUREACCEP-DEV-PROFILEID)"
+              "ARROW-FE-CO-SET-SECUREACCEP-STAGING-ACCESSKEY" = "$(ARROW-FE-CO-SET-SECUREACCEP-STAGING-ACCESSKEY)"
+              "ARROW-FE-CO-SET-SECUREACCEP-STAGING-PROFILEID" = "$(ARROW-FE-CO-SET-SECUREACCEP-STAGING-PROFILEID)"
+            }
+            # Read the config file
+
+            $content = Get-Content $configFilePath
+
+            # Perform replacements of placeholders with secrets
+
+            foreach ($key in $secrets.Keys) {
+                $value = $secrets[$key]
+                $content = $content -replace $key, $value
+            }
+
+            # Write the updated content back to the file after all replacements have taken place
+
+            $content | Set-Content $configFilePath
+        displayName: 'STAGING - Azure Key Vault Replacing the Secrets'
+
+      # Retrieve secrets from Azure Key Vault for use in environment.uat.ts file
+      - task: AzureKeyVault@2
+        inputs:
+          azureSubscription: 'SP_SF_NON_PROD - Service Connection'
+          KeyVaultName: 'uw1kvsccd001u'
+          SecretsFilter: '*'
+          RunAsPreJob: false
+        displayName: "UAT Azure Key Vault Retrieval"
+
+      # PowerShell task to process the environment file and swap placeholders for Azure Key Vault (AKV) values
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            $configFilePath = "$(System.DefaultWorkingDirectory)/$(appName)/src/environments/environment.uat.ts"
+            
+            # Hashtable to store placeholders and their corresponding secrets
+            $secrets = @{
+              "ARROW-FE-CO-MERCHANTID" = "$(ARROW-FE-CO-MERCHANTID)"
+              "ARROW-FE-CO-NVIDIA-CLIENT-ID" = "$(ARROW-FE-CO-NVIDIA-CLIENT-ID)"
+              "ARROW-FE-CO-NVIDIA-DOMAIN" = "$(ARROW-FE-CO-NVIDIA-DOMAIN)"
+              "ARROW-FE-CO-NVIDIA-CUSTOM-DOMAIN" = "$(ARROW-FE-CO-NVIDIA-CUSTOM-DOMAIN)"
+              "ARROW-FE-CO-SET-GTMID" = "$(ARROW-FE-CO-SET-GTMID)"
+              "ARROW-FE-CO-SET-LIVEAGENT-ORGID" = "$(ARROW-FE-CO-SET-LIVEAGENT-ORGID)"
+              "ARROW-FE-CO-SET-LIVEAGENT-DEPLOYMENTID" = "$(ARROW-FE-CO-SET-LIVEAGENT-DEPLOYMENTID)"
+              "ARROW-FE-CO-SET-LIVEAGENT-CHATBUTTONID1" = "$(ARROW-FE-CO-SET-LIVEAGENT-CHATBUTTONID1)"
+              "ARROW-FE-CO-SET-LIVEAGENT-CHATBUTTONID2" = "$(ARROW-FE-CO-SET-LIVEAGENT-CHATBUTTONID2)"
+              "ARROW-FE-CO-SET-NEWRELICLICENSEKEY" = "$(ARROW-FE-CO-SET-NEWRELICLICENSEKEY)"
+              "ARROW-FE-CO-SET-NEWRELICAPPLICATIONID" = "$(ARROW-FE-CO-SET-NEWRELICAPPLICATIONID)"
+              "ARROW-FE-CO-SET-PAYPAL-CLIENTID" = "$(ARROW-FE-CO-SET-PAYPAL-CLIENTID)"
+              "ARROW-FE-CO-SET-SOASTAAPIKEY" = "$(ARROW-FE-CO-SET-SOASTAAPIKEY)"
+              "ARROW-FE-CO-SET-GOOGLEMAPS-APIKEY" = "$(ARROW-FE-CO-SET-GOOGLEMAPS-APIKEY)"
+              "ARROW-FE-CO-SET-HAZMATSELLERID" = "$(ARROW-FE-CO-SET-HAZMATSELLERID)"
+              "ARROW-FE-CO-SET-OPTIMIZELYPROJECTID" = "$(ARROW-FE-CO-SET-OPTIMIZELYPROJECTID)"
+              "ARROW-FE-CO-SET-CYBERSOURCE-ORGID" = "$(ARROW-FE-CO-SET-CYBERSOURCE-ORGID)"
+              "ARROW-FE-CO-SET-BLOOMREACH-ACCT-ID" = "$(ARROW-FE-CO-SET-BLOOMREACH-ACCT-ID)"
+              "ARROW-FE-CO-SET-RECAPTCHA-SITEKEY" = "$(ARROW-FE-CO-SET-RECAPTCHA-SITEKEY)"
+              "ARROW-FE-CO-SET-SECUREACCEP-UAT-ACCESSKEY" = "$(ARROW-FE-CO-SET-SECUREACCEP-UAT-ACCESSKEY)"
+              "ARROW-FE-CO-SET-SECUREACCEP-UAT-PROFILEID" = "$(ARROW-FE-CO-SET-SECUREACCEP-UAT-PROFILEID)"
+              "ARROW-FE-CO-SET-SECUREACCEP-UAT2-ACCESSKEY" = "$(ARROW-FE-CO-SET-SECUREACCEP-UAT2-ACCESSKEY)"
+              "ARROW-FE-CO-SET-SECUREACCEP-UAT2-PROFILEID" = "$(ARROW-FE-CO-SET-SECUREACCEP-UAT2-PROFILEID)"
+            }
+            # Read the config file
+
+            $content = Get-Content $configFilePath
+
+            # Perform replacements of placeholders with secrets
+
+            foreach ($key in $secrets.Keys) {
+                $value = $secrets[$key]
+                $content = $content -replace $key, $value
+            }
+
+            # Write the updated content back to the file after all replacements have taken place
+
+            $content | Set-Content $configFilePath
+        displayName: 'UAT - Azure Key Vault Replacing the Secrets'
+
+      # Retrieve secrets from Azure Key Vault for use in environment.prod.ts file
+      - task: AzureKeyVault@2
+        inputs:
+          azureSubscription: 'SP_SF_NON_PROD - Service Connection'
+          KeyVaultName: 'uw1kvsccd001p'
+          SecretsFilter: '*'
+          RunAsPreJob: false
+        displayName: "Production Azure Key Vault Retrieval"
+
+      # PowerShell task to process the environment file and swap placeholders for Azure Key Vault (AKV) values
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            $configFilePath = "$(System.DefaultWorkingDirectory)/$(appName)/src/environments/environment.prod.ts"
+            
+            # Hashtable to store placeholders and their corresponding secrets
+            $secrets = @{
+              "ARROW-FE-CO-MERCHANTID" = "$(ARROW-FE-CO-MERCHANTID)"
+              "ARROW-FE-CO-NVIDIA-CLIENT-ID" = "$(ARROW-FE-CO-NVIDIA-CLIENT-ID)"
+              "ARROW-FE-CO-NVIDIA-DOMAIN" = "$(ARROW-FE-CO-NVIDIA-DOMAIN)"
+              "ARROW-FE-CO-NVIDIA-CUSTOM-DOMAIN" = "$(ARROW-FE-CO-NVIDIA-CUSTOM-DOMAIN)"
+              "ARROW-FE-CO-SET-GTMID" = "$(ARROW-FE-CO-SET-GTMID)"
+              "ARROW-FE-CO-SET-LIVEAGENT-ORGID" = "$(ARROW-FE-CO-SET-LIVEAGENT-ORGID)"
+              "ARROW-FE-CO-SET-LIVEAGENT-DEPLOYMENTID" = "$(ARROW-FE-CO-SET-LIVEAGENT-DEPLOYMENTID)"
+              "ARROW-FE-CO-SET-LIVEAGENT-CHATBUTTONID1" = "$(ARROW-FE-CO-SET-LIVEAGENT-CHATBUTTONID1)"
+              "ARROW-FE-CO-SET-LIVEAGENT-CHATBUTTONID2" = "$(ARROW-FE-CO-SET-LIVEAGENT-CHATBUTTONID2)"
+              "ARROW-FE-CO-SET-NEWRELICLICENSEKEY" = "$(ARROW-FE-CO-SET-NEWRELICLICENSEKEY)"
+              "ARROW-FE-CO-SET-NEWRELICAPPLICATIONID" = "$(ARROW-FE-CO-SET-NEWRELICAPPLICATIONID)"
+              "ARROW-FE-CO-SET-PAYPAL-CLIENTID" = "$(ARROW-FE-CO-SET-PAYPAL-CLIENTID)"
+              "ARROW-FE-CO-SET-SOASTAAPIKEY" = "$(ARROW-FE-CO-SET-SOASTAAPIKEY)"
+              "ARROW-FE-CO-SET-GOOGLEMAPS-APIKEY" = "$(ARROW-FE-CO-SET-GOOGLEMAPS-APIKEY)"
+              "ARROW-FE-CO-SET-GOOGLEMAPS-CLIENTID" = "$(ARROW-FE-CO-SET-GOOGLEMAPS-CLIENTID)"
+              "ARROW-FE-CO-SET-HAZMATSELLERID" = "$(ARROW-FE-CO-SET-HAZMATSELLERID)"
+              "ARROW-FE-CO-SET-OPTIMIZELYPROJECTID" = "$(ARROW-FE-CO-SET-OPTIMIZELYPROJECTID)"
+              "ARROW-FE-CO-SET-CYBERSOURCE-ORGID" = "$(ARROW-FE-CO-SET-CYBERSOURCE-ORGID)"
+              "ARROW-FE-CO-SET-BLOOMREACH-ACCT-ID" = "$(ARROW-FE-CO-SET-BLOOMREACH-ACCT-ID)"
+              "ARROW-FE-CO-SET-RECAPTCHA-SITEKEY" = "$(ARROW-FE-CO-SET-RECAPTCHA-SITEKEY)"
+              "ARROW-FE-CO-SET-SECUREACCEP-WWW-ACCESSKEY" = "$(ARROW-FE-CO-SET-SECUREACCEP-WWW-ACCESSKEY)"
+              "ARROW-FE-CO-SET-SECUREACCEP-WWW-PROFILEID" = "$(ARROW-FE-CO-SET-SECUREACCEP-WWW-PROFILEID)"
+              "ARROW-FE-CO-SET-SECUREACCEP-SC-CMS-ACCESSKEY" = "$(ARROW-FE-CO-SET-SECUREACCEP-SC-CMS-ACCESSKEY)"
+              "ARROW-FE-CO-SET-SECUREACCEP-SC-CMS-PROFILEID" = "$(ARROW-FE-CO-SET-SECUREACCEP-SC-CMS-PROFILEID)"
+            }
+            # Read the config file
+
+            $content = Get-Content $configFilePath
+
+            # Perform replacements of placeholders with secrets
+
+            foreach ($key in $secrets.Keys) {
+                $value = $secrets[$key]
+                $content = $content -replace $key, $value
+            }
+
+            # Write the updated content back to the file after all replacements have taken place
+
+            $content | Set-Content $configFilePath
+        displayName: 'PRODUCTION - Azure Key Vault Replacing the Secrets'
+
+      # PowerShell task to run npm lint
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            # Set Node.js environment variables
+            $env:NODEJS_HOME = "$(nodePath)"
+            $env:PATH = "$env:NODEJS_HOME;$env:PATH"
+            
+            # Navigate to the project directory
+            cd "$(appName)"
+
+            # Run npm lint
+            npm run lint
+        displayName: 'NPM Run Lint'
+
+      # PowerShell task to build project based on branch
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            # Set Node.js environment variables
+            $env:NODEJS_HOME = "$(nodePath)"
+            $env:PATH = "$env:NODEJS_HOME;$env:PATH"
+            
+            # Get the current branch name
+            $vcs_branch = $env:BUILD_SOURCEBRANCH
+
+            # Navigate to the project directory
+            cd "$(appName)"
+
+            # Conditionally build the project based on the branch name
+            if ($vcs_branch -like "refs/heads/feature/*" -or $vcs_branch -like "refs/heads/fix/*") {
+                npm run build-dev
+
+            } else {
+                npm run build-prod
+
+            }
+        displayName: 'Feature/Master Branch Build'
+
+      # Powershell task to create build artifact
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            # Navigate to the dist directory within the source directory
+            cd "$env:BUILD_SOURCESDIRECTORY\$(appName)\dist"
+
+            # Create a zip file in the parent directory with the build definition name and custom build version
+            $zipPath = Join-Path -Path (Split-Path -Parent "$env:BUILD_SOURCESDIRECTORY\$(appName)\dist") -ChildPath "$($env:BUILD_DEFINITIONNAME).$($env:CUSTOMBUILDVERSION).zip"
+
+            # Get all the files and folders in the dist directory
+            $itemsToZip = Get-ChildItem -Path "$env:BUILD_SOURCESDIRECTORY\$(appName)\dist"
+
+            # Compress all items in the dist directory, not including the dist directory itself
+            Compress-Archive -Path $itemsToZip.FullName -DestinationPath $zipPath
+
+            # Display name for the step (informative purpose, not executed)
+            Write-Output "Zip the dist folder contents"
+            Write-Host "Build.Repository.LocalPath is: $env:BUILD_REPOSITORY_LOCALPATH"
+        displayName: 'Create Build Artifact'
+
+      # Task to publish the generated artifact
+      - task: PublishBuildArtifacts@1
+
+        inputs:
+          PathtoPublish: '$(Build.SourcesDirectory)/$(appName)/$(appName)-build.$(customBuildVersion).zip'
+          ArtifactName: '$(Build.DefinitionName).$(customBuildVersion)'
+          publishLocation: 'Container'
+        displayName: 'Publish Build Artifact with Custom Version'
+
+      # Powershell task to create build artifact
+      - task: PowerShell@2
+
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            # Write output that the trigger is being handled in platform
+            Write-Output "Triggering deploy to dev using trigger from deploy pipeline, this trigger is managed using ADO UI"
+        displayName: 'Notify ADO Trigger'
+
+      - task: PowerShell@2
+        inputs:
+          targetType: inline
+          script: |
+
+              # Cleanup  compressed files from Fortify
+              $scanZipDir = "E:\$appName\"
+
+              # Find and delete zip files older than 30 days
+              Get-ChildItem -Path $scanZipDir -Filter *.zip -Recurse | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-1) } | Remove-Item -Force
+        displayName: 'Cleanup Fortify Files'

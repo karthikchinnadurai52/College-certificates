@@ -1,0 +1,226 @@
+# Parameters passed to this template from the main ADO YAML
+parameters:
+  - { name: deploymentTargets, type: string, default: '' }
+  - { name: installDirectoryEnv, type: string, default: '' }
+  - { name: environmentName, type: string, default: '' }
+  - { name: notifyUsers, type: string, default: '' }
+  - { name: approvers, type: string, default: '' }
+  - { name: releaseVersion, type: string, default: '' }
+  - { name: annotationId, type: string, default: '' }
+  - { name: automationPipelineId, type: string, default: '' }
+  - { name: deployTo, type: string, default: '' }
+  - { name: app, type: string, default: 'myaccount' }
+
+## Deployment steps to deploy My Account with all the dependent jobs.
+jobs:
+- job: Manual_Intervention
+  timeoutInMinutes: 800
+  pool: server
+
+
+  variables:
+  - template: ../variables/variables.yml@ado_templates_and_scripts
+
+  steps:
+    - task: ManualValidation@1
+
+      inputs:
+        notifyUsers: ''
+        instructions: 'Please validate the deployment'
+        approvers: '$(approvers)'
+        allowApproversToApproveTheirOwnRuns: true
+      condition: or(
+        eq('${{ parameters.deployTo }}', '${{ variables.prdSa1Env }}'), 
+        eq('${{ parameters.deployTo }}', '${{ variables.prdWe1Env }}'), 
+        eq('${{ parameters.deployTo }}', '${{ variables.prdUw1Env }}')
+        )
+
+- deployment: ${{ parameters.deployTo }}_${{ parameters.app  }}
+  dependsOn: Manual_Intervention
+  condition: or(succeeded(), eq(dependencies.Manual_Intervention.result, 'skipped'))
+  pool:
+    name: $(currentPool)
+    demands:
+      - myaccountAgent
+  displayName: Deploy_Application
+  workspace:
+    clean: all
+  variables:
+  - template: ../variables/variables.yml@ado_templates_and_scripts
+
+  environment: '$(app)'
+  strategy:
+    runOnce:
+      deploy:
+        steps:
+          - script: echo Starting deployment ${{ parameters.deployTo }}
+            displayName: Starting deployment ${{ parameters.deployTo }}
+            
+          - powershell: |
+              Write-Host "##vso[build.addbuildtag]App= $(appName) deploy to= ${{ parameters.environmentName }}"
+            displayName: Set Tags
+
+          - checkout: self
+
+          - checkout: ado_templates_and_scripts
+
+          - task: PowerShell@2
+            displayName: 'Extract Artifact Name and Set Variables'
+            inputs:
+              filePath: 'ado_templates_and_scripts/arrow_app_myaccount_ado_assets/myaccount_scripts/deployExtractArtifactInformation.ps1'
+
+          - task: AzureKeyVault@2
+            inputs:
+              azureSubscription: 'SP_SF_NON_PROD - Service Connection'
+              KeyVaultName: 'uw1kvsccd001q'
+              SecretsFilter: 'svcActPass,newRelicApiKey,mPulseApiToken'
+              RunAsPreJob: false
+            displayName: "Azure Key Vault Secret Retrieval"
+
+          - task: PowerShell@2
+            displayName: 'mPulse Add Annotations'
+            inputs:
+              filePath: 'ado_templates_and_scripts/shared_utility_scripts/deployMpulseAddAnnotations.ps1'
+              arguments: '-mPulseApiToken "$(mPulseApiToken)" -releaseVersion "$(releaseVersion)" -env "$(System.StageName)"'
+            env:
+              MPULSEAPITOKEN: '$(mPulseApiToken)'
+              RELEASEVERSION: ${{ parameters.releaseVersion }}
+
+          - task: WindowsMachineFileCopy@2
+            displayName: Copy Shared Scripts
+            inputs:
+              SourcePath: 'ado_templates_and_scripts/shared_utility_scripts/'
+              MachineNames: '${{ parameters.deploymentTargets }}'
+              AdminUserName: '$(adoWinSvcUser)'
+              AdminPassword: '$(svcActPass)'
+              TargetPath: '$(scriptsPath)'
+          
+          - task: WindowsMachineFileCopy@2
+            displayName: Copy Unique Scripts
+            inputs:
+              SourcePath: 'ado_templates_and_scripts/arrow_app_myaccount_ado_assets/myaccount_scripts/'
+              MachineNames: '${{ parameters.deploymentTargets }}'
+              AdminUserName: '$(adoWinSvcUser)'
+              AdminPassword: '$(svcActPass)'
+              TargetPath: '$(scriptsPath)'
+
+          - task: PowerShellOnTargetMachines@3
+            displayName: Take Out of Load Balancer 
+            inputs:
+              Machines: ${{ parameters.deploymentTargets }}
+              UserName: '$(adoWinSvcUser)'
+              UserPassword: '$(svcActPass)'
+              ScriptType: 'FilePath'
+              ScriptPath: '$(scriptsPath)\deployAddOfflineTextFileMyAccount.ps1'
+              CommunicationProtocol: 'Http'
+            
+          - task: WindowsMachineFileCopy@2
+            displayName: Deploy Application
+            inputs:
+              SourcePath: '$(Pipeline.Workspace)/arrow-app-myaccount-build/arrow-app-myaccount-build.$(releaseVersion)/arrow-app-myaccount-build.$(releaseVersion).zip'
+              MachineNames: ${{ parameters.deploymentTargets }}
+              AdminUserName: '$(adoWinSvcUser)'
+              AdminPassword: '$(svcActPass)'
+              TargetPath: '$(artifactStagingLocation)'
+            
+          - task: PowerShellOnTargetMachines@3
+            displayName: Extract files and remove extraneous environment files
+            inputs:
+              Machines: '${{ parameters.deploymentTargets }}'
+              UserName: '$(adoWinSvcUser)'
+              UserPassword: '$(svcActPass)'
+              ScriptType: 'FilePath'
+              ScriptPath: '$(scriptsPath)\deployExtractAndCleanUp.ps1'
+              ScriptArguments: '-baseWebFolder "$(baseWebFolder)" -releaseVersion "$(releaseVersion)" -installDirectoryEnv "${{ parameters.installDirectoryEnv }}" -artifactStagingLocation "$(artifactStagingLocation)"'
+              CommunicationProtocol: 'Http'
+            env:
+              BASEWEBFOLDER: $(baseWebFolder)
+              INSTALLDIRECTORYENV: ${{ parameters.installDirectoryEnv }}
+              RELEASEVERSION: ${{ parameters.releaseVersion }}
+
+          - task: PowerShellOnTargetMachines@3
+            displayName: Update Website Physical Path
+            inputs:
+              Machines: ${{ parameters.deploymentTargets }}
+              UserName: '$(adoWinSvcUser)'
+              UserPassword: '$(svcActPass)'
+              InlineScript: |
+                Import-Module WebAdministration
+                Set-ItemProperty -Path "IIS:\Sites\MyAccount" -Name physicalPath -Value "$(newWebroot)\${{ parameters.installDirectoryEnv }}"
+              CommunicationProtocol: 'Http'
+              
+          - task: PowerShellOnTargetMachines@3
+            displayName: Wait to ensure load balancer picks up website 
+            inputs:
+              Machines: ${{ parameters.deploymentTargets }}
+              UserName: '$(adoWinSvcUser)'
+              UserPassword: '$(svcActPass)'
+              InlineScript: |
+                Write-Host "Waiting to ensure LB picks up the website"
+                Start-Sleep -s 90
+              CommunicationProtocol: 'Http'
+            
+          - task: PowerShell@2
+            displayName: 'mPulse Update Annotations'
+            inputs:
+              filePath: 'ado_templates_and_scripts/shared_utility_scripts/deployMpulseUpdateAnnotation.ps1'
+              arguments: '-mPulseApiToken "$(mPulseApiToken)" -releaseVersion "$(releaseVersion)" -env "$(System.StageName)" -annotationId "$(annotationId)"'
+            env:
+              MPULSEAPITOKEN: $(mPulseApiToken)
+              RELEASEVERSION: ${{ parameters.releaseVersion }}
+              ANNOTATIONID: ${{ parameters.annotationId }}
+
+          - task: PowerShell@2
+            displayName: 'New Relic Add Deployment Marker'
+            inputs:
+              filePath: 'ado_templates_and_scripts/shared_utility_scripts/deployNewRelicAddDeployment.ps1'
+              arguments: '-newRelicApplicationId "$(newRelicApplicationId)" -newRelicApiKey "$(newRelicApiKey)"'
+            env:
+              NEWRELICAPPLICATIONID: $(newRelicApplicationId)
+              NEWRELICAPIKEY: $(newRelicApiKey)
+
+          - task: PowerShellOnTargetMachines@3
+            inputs:
+              Machines: '${{ parameters.deploymentTargets }}'
+              UserName: '$(adoWinSvcUser)'
+              UserPassword: '$(svcActPass)'
+              ScriptType: 'FilePath'
+              ScriptPath: '$(scriptsPath)\deployMyAccountCleanupOldWebroots.ps1'
+              ScriptArguments: '-baseWebFolder "$(baseWebFolder)" -installDirectoryEnv "${{ parameters.installDirectoryEnv }})"'
+              CommunicationProtocol: 'Http'
+            displayName: Localhost Release Cleanup
+
+          - task: PowerShellOnTargetMachines@3
+            inputs:
+              Machines: '${{ parameters.deploymentTargets }}'
+              UserName: '$(adoWinSvcUser)'
+              UserPassword: '$(svcActPass)'
+              ScriptType: 'FilePath'
+              ScriptPath: '$(scriptsPath)\deployMyAccountCleanupScripts.ps1'
+              CommunicationProtocol: 'Http'
+            displayName: Localhost Script Cleanup
+
+          - task: PowerShell@2
+            condition: always()
+            displayName: Notify Deployment to Teams
+            inputs:
+              filePath: 'ado_templates_and_scripts/shared_utility_scripts/deployTeamsNotifyDeployment.ps1'
+            env:
+                ENVIRONMENTNAME: ${{ parameters.deployTo }}
+
+          - task: PowerShell@2
+            condition: |
+                and(
+                  ne('${{ parameters.environmentName }}', '$(devEnv)'),
+                  ne('${{ parameters.environmentName }}', '$(stgUw1Env)'),
+                  ne('${{ parameters.environmentName }}', '$(stgWe1Env)'),
+                  ne('${{ parameters.environmentName }}', '$(stgSa1Env)')
+                )
+            displayName: 'Trigger Test Automation'
+            inputs:
+              filePath: 'ado_templates_and_scripts/shared_utility_scripts/deployTriggerAutomation.ps1'
+              arguments: ''
+            env:
+              SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+              AUTOMATIONPIPELINEID: ${{ parameters.automationPipelineId }}
+              APIVERSION: $(APIVERSION)

@@ -1,0 +1,51 @@
+stages:
+  - stage: FortifyScanning
+    jobs:
+    - job: FortifyScanning
+      workspace:
+        clean: all
+      steps:        
+      - checkout: self
+        clean: true
+        fetchDepth: 1
+        lfs: false
+        persistCredentials: true
+        displayName: 'Checkout Code'        
+      - script: |
+          cd $(Build.SourcesDirectory)/
+          echo "$(Build.SourcesDirectory)/"
+          ls -lrt
+          export PATH=/ado/packages/jdks/jdk-21/bin:$PATH
+          export PATH=/ado/packages/fortify-tools/ScanCentral/bin:$PATH
+          compressedFilePath="$(Build.SourcesDirectory)/$(Build.BuildId).zip"
+          echo $compressedFilePath
+          scancentral package -bt none -o $compressedFilePath -exclude "**/venv" -exclude "**/__pycache__" -exclude "**/*.log" -exclude "ado"
+          ls -lrt
+          
+        displayName: Preparing Fortify Static File
+
+      - script: |
+          cd $(Build.SourcesDirectory)/
+          ls -lrt
+          export PATH=/ado/packages/security-fortify:$PATH
+          export JAVA_HOME=/ado/packages/jdks/jdk-21
+          export PATH=$JAVA_HOME/bin:$PATH
+          echo "Updated PATH: $PATH"
+          echo "JAVA_HOME: $JAVA_HOME"
+          echo "---FodUpload Scanning Start------"
+          java -jar /ado/packages/security-fortify/fodupload.jar -z $(Build.SourcesDirectory)/$(Build.BuildId).zip  -ac "${FORTIFY_AC_KEY}" "${FORTIFY_AC_SECRET}" -rid ${rid} -purl "${purl}" -aurl "${aurl}" -tenantCode ${tenantCode} -technologyStackId ${technologyStackId} -entitlementPreferenceType 2 -auditPreferenceId "Automated" -assessmentTypeId ${assessmentTypeId} -languageLevelId ${languageLevelId}
+          sleep 300
+          echo "---FodUpload Scanning End------"
+
+        displayName: Upload to Fortify for Scan
+        env:
+          FORTIFY_AC_KEY: $(FORTIFY_AC_KEY)
+          FORTIFY_AC_SECRET: $(FORTIFY_AC_SECRET)
+          rid: $(rid)
+          purl: $(purl)
+          aurl: $(aurl)
+          tenantCode: $(tenantCode)
+          technologyStackId: $(technologyStackId)
+          entitlementPreferenceType: $(entitlementPreferenceType)
+          assessmentTypeId: $(assessmentTypeId)
+          languageLevelId: $(languageLevelId)

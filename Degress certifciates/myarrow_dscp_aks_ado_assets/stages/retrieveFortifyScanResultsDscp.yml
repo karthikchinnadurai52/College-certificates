@@ -1,0 +1,49 @@
+stages:
+  - stage: RetrieveFortifyScanResults
+    displayName: 'Retrieve Fortify Scan Results'
+    dependsOn: FortifyScanning
+    jobs:
+    - job: FortifyScanResults
+      workspace:
+        clean: all
+      steps:
+      - checkout: template-repo
+        displayName: 'Checkout template Repository'
+      
+      - task: AzureKeyVault@2
+        inputs:
+          azureSubscription: 'mi_uw1miindo001p'
+          KeyVaultName: 'uw1kvindo001p'
+          SecretsFilter: '*'
+          RunAsPreJob: false
+        displayName: "DEVOPS Azure Key Vault Retrieval"
+
+      - script: |
+          export PATH=/ado_nfs/packages/security-fortify:$PATH
+          export JAVA_HOME=/ado_nfs/packages/jdks/jdk-21
+          export PATH=$JAVA_HOME/bin:$PATH
+          
+          chmod +x $(Build.Repository.LocalPath)/scripts/fortify_results.sh
+           
+          $(Build.Repository.LocalPath)/scripts/fortify_results.sh ${FORTIFY_AC_KEY} ${FORTIFY_AC_SECRET} ${rid} ${aurl} ${staticBaselineCritical} ${staticBaselineHigh} ${staticBaselineLow} ${staticBaselineMedium} ${debrickedBaselineCritical} ${debrickedBaselineHigh} ${debrickedBaselineLow} ${debrickedBaselineMedium}
+          
+        displayName: 'Retrieve Fortify Scan Results'
+        env:
+          FORTIFY_AC_KEY: $(FORTIFY_AC_KEY)
+          FORTIFY_AC_SECRET: $(FORTIFY_AC_SECRET)
+          rid: $(rid)
+          aurl: $(aurl)
+          staticBaselineCritical: $(fortify-dscp-supply-chain-static-baseline-critical)
+          staticBaselineHigh: $(fortify-dscp-supply-chain-static-baseline-high)
+          staticBaselineLow: $(fortify-dscp-supply-chain-static-baseline-low)
+          staticBaselineMedium: $(fortify-dscp-supply-chain-static-baseline-medium)
+          debrickedBaselineCritical: $(fortify-dscp-supply-chain-debricked-baseline-critical)
+          debrickedBaselineHigh: $(fortify-dscp-supply-chain-debricked-baseline-high)
+          debrickedBaselineLow: $(fortify-dscp-supply-chain-debricked-baseline-low)
+          debrickedBaselineMedium: $(fortify-dscp-supply-chain-debricked-baseline-medium)
+  
+      - task: PublishBuildArtifacts@1
+        displayName: 'Archive Fortify Report'
+        inputs:
+          pathtoPublish: 'fortify_report.html'
+          artifactName: 'FortifyReport'

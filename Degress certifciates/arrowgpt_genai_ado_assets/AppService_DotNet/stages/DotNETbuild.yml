@@ -1,0 +1,85 @@
+stages:
+  - stage: BuildJob
+    displayName: DotNET Build Stage
+    jobs:
+    - job: BuildJob
+      workspace:
+        clean: all    
+      displayName: DotNET Build Job
+      steps:
+      # Checkout the specified repository
+      - checkout: self
+        clean: true
+  
+      # Print the current working directory and list files
+      - script: |
+          pwd
+          ls -lrt
+        displayName: 'Print working directory and list files'
+  
+        
+      # Install the correct .NET SDK
+      - task: UseDotNet@2
+        displayName: 'Install .NET Core SDK'
+        inputs:
+          packageType: 'sdk'
+          version: '$(UseDotNetversion)'
+  
+      # Clear the NuGet cache
+      - script: dotnet nuget locals all --clear
+        displayName: 'Clear NuGet Cache'
+  
+      # Restore NuGet Packages
+      - task: DotNetCoreCLI@2
+        displayName: 'Restore NuGet Packages'
+        inputs:
+          command: 'restore'
+          projects: '**/*.sln'
+  
+      # Build Solution
+      - task: DotNetCoreCLI@2
+        displayName: 'Build a Code'
+        inputs:
+          command: 'build'
+          projects: '**/*.sln'
+          arguments: '--configuration $(buildConfiguration) --no-restore'
+  
+      # Publish Application
+      - task: DotNetCoreCLI@2
+        displayName: 'Publish Application'
+        inputs:
+          command: 'publish'
+          publishWebProjects: false
+          projects: '**/*.csproj'
+          arguments: '--configuration $(buildConfiguration) --output $(Build.ArtifactStagingDirectory)'
+          zipAfterPublish: false
+  
+      
+      - task: ArchiveFiles@2
+        displayName: 'Create zip archive of target directory'
+        inputs:
+          rootFolderOrFile: '$(publishDir)'
+          includeRootFolder: false
+          archiveType: 'zip'
+          archiveFile: '$(publishDir)/$(publishzip)'
+          replaceExistingArchive: true
+      
+      - task: PublishPipelineArtifact@1
+        displayName: 'Publish Build Artifacts'
+        inputs:
+          targetPath: '$(publishDir)/$(publishzip)'
+          artifactName: 'DotNetArtifact'
+          publishLocation: 'pipeline'
+  
+      - script: |
+            # Exit on any error
+            # set -e
+            echo "PublishDir ArtifactStagingDirectory"
+            ls -lrt '$(publishDir)/'
+            echo "---------"
+            export PATH=/ado/packages/security-wiz:$PATH
+            wizcli auth --id $(WIZ_CLIENT_ID) --secret $(WIZ_CLIENT_SECRET)
+            echo "---------"
+            wizcli dir scan --path '$(publishDir)/' --file-hashes-scan --policy $(WIZ_POLICY) --policy $(WIZ_POLICY1)
+        displayName: 'WIZ Scanning'
+        continueOnError: true

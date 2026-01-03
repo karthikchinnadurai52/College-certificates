@@ -1,0 +1,266 @@
+
+# Node.js with Angular
+
+
+# Build a Node.js project that uses Angular.
+# Add steps that analyze code, save build artifacts, deploy, and more:
+# https://docs.microsoft.com/azure/devops/pipelines/languages/javascript
+
+
+jobs: 
+  - job: CheckFortify
+    pool: server
+
+    strategy:
+      parallel: 1
+
+    variables:
+      - template: ../variables/variables.yml@ado_templates_and_scripts
+
+    steps:        
+    - task: ManualValidation@1
+
+      inputs:
+        notifyUsers: '$(fortifySkipNotificationList)'
+        instructions: 'Please confirm Fortify should be skipped'
+        approvers: '$(fortifySkipApproversList)'
+        allowApproversToApproveTheirOwnRuns: true
+      condition: eq(variables['skipFortifyScans'], 'true')
+
+  - job: BuildJob
+    pool:
+      name: $(currentPool)
+      demands:
+        - warpaintAgent
+    dependsOn: CheckFortify
+    strategy:
+      parallel: 1
+
+    variables:
+      - template: ../variables/variables.yml@ado_templates_and_scripts
+
+    steps:
+      # Step 1: Clean the build sources directory
+      - powershell: |
+          Write-Host "Cleaning BUILD_SOURCESDIRECTORY"
+          Remove-Item -Recurse -Force "$env:BUILD_SOURCESDIRECTORY\*"
+        displayName: 'Clean BUILD_SOURCESDIRECTORY'
+
+      - powershell: |
+          Write-Host "##vso[build.addbuildtag]App= $(appName) Build"
+        displayName: Set Tags
+
+      # Step 2: Checkout the source repository and the templates/scripts repository
+      - checkout: self
+        clean: true
+
+      - checkout: ado_templates_and_scripts
+        clean: true
+
+      # Step 3: Set Version Number
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+            $year = "$(BuildYear)".Trim()
+            $month = "$(BuildMonth)".Trim()
+            $day = "$(BuildDay)".Trim()
+            $buildNumber = "$(BuildNumber)".Trim()
+            Write-Output "##vso[build.updatebuildnumber]$year.$month.$day.$buildNumber"
+            Write-Output "##vso[task.setvariable variable=customBuildVersion]$year.$month.$day.$buildNumber"
+        displayName: 'Set Version Number'
+
+      # Step 4: Create Fortify Static Asset
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            # Setup dependent paths for ScanCentral and Java
+            $env:SCANCENTRAL_HOME = "$(scanCentralPath)"
+            $env:PATH = "$env:SCANCENTRAL_HOME;$env:PATH"
+            $env:JAVA_HOME = "$(javaHome)"
+            $env:PATH = "$env:JAVA_HOME;$env:PATH"
+
+            # Use scancentral.bat to package the source code
+            $compressedFilePath = "$sourceDirectory\$(appName)\$env:BUILD_BUILDID.zip"
+            Write-Output "##vso[task.setvariable variable=sourceZip]$compressedFilePath"
+            Write-Host "Current working directory before cd: $(Get-Location)"
+            cd "$(appName)"
+            Write-Host "Current working directory after cd: $(Get-Location)"
+
+            # Run ScanCentral to compress source for upload, excluding unnecessary directories
+            scancentral.bat package -bt none -o $compressedFilePath -exclude "scripts" -exclude "ADO" -exclude ".npmrc"
+            Write-Output "##vso[task.setvariable variable=sourceZip]$compressedFilePath"
+        displayName: Create Fortify Static Asset
+
+      - task: PowerShell@2
+        displayName: 'Run Shai-Hulud Detector'
+        inputs:
+          filePath: 'ado_templates_and_scripts/shared_utility_scripts/shaiHuludDetector.ps1'
+          arguments: '-nodePath "$(nodePath)"'
+        env:
+          NODEPATH: '$(nodePath)'
+
+      # Create an .yarnrc file for Azure Artifacts
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            # Set up Node.js environment variables
+            $env:NODEJS_HOME = "$(nodePath)"
+            $env:PATH = "$env:NODEJS_HOME;$env:PATH"
+            
+            # Ensure the project directory exists
+            $directory = "$(appName)"
+            if (-not (Test-Path -Path $directory)) {
+                New-Item -ItemType Directory -Path $directory
+
+            }
+            
+            # Create a .yarnrc file to use the Personal Access Token (PAT) for authentication with Azure Artifacts
+            $yarnrcPath = "$directory\.yarnrc"
+            $npmRegistry = "$(npmRegistry)"
+            $npmAuthToken = "$(System.AccessToken)"
+            
+            # Content to write to .yarnrc 
+            $contentLines = @"
+            registry "https://pkgs.dev.azure.com/arwdevops/digital/_packaging/npm-feed/npm/registry/"pkgs.dev.azure.com/arwdevops/digital/_packaging/npm-feed/npm/registry/:_authToken ${npmAuthToken}
+            @arrow:registry=https://pkgs.dev.azure.com/arwdevops/digital/_packaging/npm-feed/npm/registry/
+            "@
+
+            # Write the content to the .yarnrc file
+            Set-Content -Path $yarnrcPath -Value $contentLines
+
+            # Set up Yarn environment
+            $env:YARN_HOME = "$(yarnPath)"
+            $env:PATH = "$env:YARN_HOME;$env:PATH" 
+        displayName: 'Create Yarnrc'
+
+      # Step 5: Yarn Install Node Packages
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            # Create npmrc file for Azure Artifacts authentication
+            $env:NODEJS_HOME = "$(nodePath)"
+            $env:PATH = "$env:NODEJS_HOME;$env:PATH"
+            
+            # Ensure the project directory exists
+            $directory = "$(appName)"
+            if (-not (Test-Path -Path $directory)) {
+                New-Item -ItemType Directory -Path $directory
+
+            }
+            
+            # Create and write the .npmrc file with PAT for authentication
+            $npmrcPath = "$directory\.npmrc"
+            $npmRegistry = "$(npmRegistry)"
+            $npmAuthToken = "$(System.AccessToken)"
+            
+            # Content to write to .npmrc 
+            $contentLines = @"
+            registry=https://pkgs.dev.azure.com/arwdevops/digital/_packaging/npm-feed/npm/registry/
+            //pkgs.dev.azure.com/arwdevops/digital/_packaging/npm-feed/npm/registry/:_authToken=$npmAuthToken
+            always-auth=true
+            @arrow:registry=https://pkgs.dev.azure.com/arwdevops/digital/_packaging/npm-feed/npm/registry/
+            "@
+
+            Set-Content -Path $npmrcPath -Value $contentLines
+
+            # Build the project using Yarn
+
+            Write-Host "Building the project..."
+            $env:NODEJS_HOME = "$(nodePath)"
+            $env:PATH = "$env:NODEJS_HOME;$env:PATH"
+            $env:YARN_HOME = "$(yarnPath)"
+            Write-Host "yarn path is: $(yarnPath)"
+            $env:PATH = "$env:YARN_HOME;$env:PATH"
+            cd "$(appName)"
+            yarn install --production=false
+        displayName: 'Yarn Install Node Packages'
+
+      - task: PowerShell@2
+        displayName: 'Run Shai-Hulud Detector'
+        inputs:
+          filePath: 'ado_templates_and_scripts/shared_utility_scripts/shaiHuludDetector.ps1'
+          arguments: '-nodePath "$(nodePath)"'
+        env:
+          NODEPATH: '$(nodePath)'
+
+      # Retrieve secrets from Azure Key Vault
+      - task: AzureKeyVault@2
+        inputs:
+          azureSubscription: 'mi_uw1miindo002p'
+          KeyVaultName: 'uw1kvindo001p'
+          SecretsFilter: '*'
+          RunAsPreJob: false
+        displayName: "DEVOPS Azure Key Vault Retrieval"
+
+      # Step 7: Perform Fortify Scans
+      - task: PowerShell@2
+        inputs:
+          filePath: 'ado_templates_and_scripts/shared_utility_scripts/buildFortifyScans.ps1'
+          arguments: '-fortifyClientID "$(FORTIFYCLIENTID)" -fortifyClientSecret "$(FORTIFYCLIENTSECRET)"'
+        env:
+          FORTIFYCLIENTID: $(fortifyClientID)
+          FORTIFYCLIENTSECRET: $(fortifyClientSecret)
+          RELEASEID: $(releaseID)
+          FORTIFYJARLOCATION: $(fortifyJarLocation)
+          SOURCEZIP: $(sourceZip)
+          TENANTCODE: $(tenantCode)
+          TECHNOLOGYSTACKID: $(technologyStackId)
+          ENTITLEMENTPREFERENCETYPE: $(entitlementPreferenceType)
+          AUDITPREFERENCEID: $(auditPreferenceId)
+          LANGUAGELEVELID: $(parameters.languageLevelId)
+          ASSESSMENTTYPEID: $(AssessmentTypeID)
+          DEBRICKEDBASELINECRITICAL: $(fortify-arrow-com-frontend-apps-debricked-baseline-critical)
+          DEBRICKEDBASELINEHIGH: $(fortify-arrow-com-frontend-apps-debricked-baseline-high)
+          DEBRICKEDBASELINELOW: $(fortify-arrow-com-frontend-apps-debricked-baseline-low)
+          DEBRICKEDBASELINEMEDIUM: $(fortify-arrow-com-frontend-apps-debricked-baseline-medium)
+          STATICBASELINECRITICAL: $(fortify-arrow-com-frontend-apps-static-baseline-critical)
+          STATICBASELINEHIGH: $(fortify-arrow-com-frontend-apps-static-baseline-high)
+          STATICBASELINELOW: $(fortify-arrow-com-frontend-apps-static-baseline-low)
+          STATICBASELINEMEDIUM: $(fortify-arrow-com-frontend-apps-static-baseline-medium)
+        condition: and(succeeded(), eq(variables['skipFortifyScans'], 'false'))
+        displayName: 'Fortify Scans'
+
+      # Label Skipping of Fortify Scans
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            Write-Host "##vso[build.addbuildtag]Fortify Skipped"
+        condition: and(succeeded(), eq(variables['skipFortifyScans'], 'true'))
+        displayName: 'Add Fortify Skip Label'
+
+      # Step 8: Build the project based on the branch
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            # Set Node.js and Yarn environment variables
+            $env:NODEJS_HOME = "$(nodePath)"
+            $env:PATH = "$env:NODEJS_HOME;$env:PATH"
+            $env:YARN_HOME = "$(yarnPath)"
+            Write-Host "yarn path is: $(yarnPath)"
+            $env:PATH = "$env:YARN_HOME;$env:PATH"
+
+            # Navigate to the project directory and run the build command\
+            cd "$(appName)\src"
+            yarn build:lib
+        displayName: 'Yarn Run Build'
+
+      # Step 9: Cleanup Fortify Assets
+      - task: PowerShell@2
+        inputs:
+          targetType: 'inline'
+          script: |
+
+            # Find and delete zip files older than 30 days
+            Get-ChildItem -Path $scanZipDir -Filter *.zip -Recurse | Where-Object { $_.LastWriteTime -lt (Get-Date).AddDays(-10) } | Remove-Item -Force     
+        displayName: Cleanup Fortify Scans

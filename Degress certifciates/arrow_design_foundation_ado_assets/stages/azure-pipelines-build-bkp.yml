@@ -1,0 +1,52 @@
+# Node.js 
+    
+
+jobs:
+  - job: BuildJob
+
+    strategy:
+      parallel: 1
+
+    variables:
+      - template: ../variables/variables.yml@ado_templates_and_scripts
+
+    steps:
+      - powershell: |
+          Write-Host "Cleaning BUILD_SOURCESDIRECTORY"
+          Remove-Item -Recurse -Force "$env:BUILD_SOURCESDIRECTORY\*"
+        displayName: 'Clean BUILD_SOURCESDIRECTORY'
+
+      - checkout: self
+        clean: true
+
+      - script: |
+          export NODEJS_HOME=/ado_nfs/packages/Node.js/node-v20.16.0-linux-x64
+          export PATH=$NODEJS_HOME/bin:$PATH
+          echo "node and npm version"
+          node -v
+          npm -v
+
+        displayName: 'Verify Node.js and npm versions'  
+        
+      - script: |
+          export NODEJS_HOME=/ado_nfs/packages/Node.js/node-v20.16.0-linux-x64
+          export PATH=$NODEJS_HOME/bin:$PATH
+          rm -rf package-lock.json
+          ls -lrt
+          npm install
+
+        displayName: 'Install npm dependencies'
+      - script: |
+
+          export NODEJS_HOME=/ado_nfs/packages/Node.js/node-v20.16.0-linux-x64
+          export PATH=$NODEJS_HOME/bin:$PATH
+          npm run build
+           
+        displayName: 'Clean, Compile, and Build the project'     
+    
+    
+      - task: PublishPipelineArtifact@1
+        inputs:
+          targetPath: '$(Build.SourcesDirectory)/build/' # Path to the build folder
+          artifact: 'arrow-ui-build'
+          publishLocation: 'pipeline'
